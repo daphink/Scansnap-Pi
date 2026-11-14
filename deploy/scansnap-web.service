@@ -1,0 +1,29 @@
+[Unit]
+Description=ScanSnap Pi web control panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scansnap
+Group=scansnap
+SupplementaryGroups=scanner
+WorkingDirectory=/opt/scansnap
+EnvironmentFile=/etc/scansnap/web.env
+Environment=PYTHONUNBUFFERED=1
+Environment=SCANSNAP_WEB_PORT=8080
+ExecStart=/opt/scansnap/venv/bin/python /opt/scansnap/web.py
+Restart=on-failure
+RestartSec=3
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/etc/scansnap /var/lib/scansnap /var/tmp
+
+[Install]
+WantedBy=multi-user.target

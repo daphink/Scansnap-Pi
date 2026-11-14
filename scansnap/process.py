@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Verarbeitet gescannte Seiten: Leerseiten entfernen, PDF + OCR, Titel/Datum ermitteln, Nextcloud-Upload."""
+from __future__ import annotations
+
 import json
 import os
 import re
+import argparse
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -133,7 +137,7 @@ def upload(pdf: Path, name: str):
     return target
 
 
-def main(scan_dir: str):
+def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     pages = sorted(p for p in Path(scan_dir).iterdir() if p.suffix in (".pnm", ".png", ".jpg", ".tif"))
     pages = [p for p in pages if not is_blank(p)]
     if not pages:
@@ -141,12 +145,24 @@ def main(scan_dir: str):
     with tempfile.TemporaryDirectory() as tmp:
         pdf = Path(tmp) / "scan.pdf"
         build_pdf(pages, pdf)
-        text = pdf_text(pdf)
-        title = safe(llm_title(text) or heuristic_title(text))
-        name = f"{find_date(text).isoformat()}_{title}.pdf"
-        final = upload(pdf, name)
-    print(f"Hochgeladen: {final}")
+        if no_upload:
+            if output is None:
+                raise ValueError("Für einen Scan ohne Upload muss --output gesetzt sein.")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pdf, output)
+            print(f"Testscan erstellt: {output.name}")
+        else:
+            text = pdf_text(pdf)
+            title = safe(llm_title(text) or heuristic_title(text))
+            name = f"{find_date(text).isoformat()}_{title}.pdf"
+            final = upload(pdf, name)
+            print(f"Hochgeladen: {final}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scan_dir")
+    parser.add_argument("--no-upload", action="store_true")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    main(args.scan_dir, no_upload=args.no_upload, output=args.output)
