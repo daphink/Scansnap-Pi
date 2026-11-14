@@ -1,0 +1,415 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import htm from "htm";
+
+const html = htm.bind(React.createElement);
+
+const defaults = {
+  scan_source: "ADF Duplex",
+  scan_mode: "Color",
+  scan_resolution: "300",
+  ocr_lang: "deu+eng",
+  scan_page_width: "210",
+  scan_page_height: "297",
+  blank_stddev: "6",
+  nextcloud_url: "",
+  nextcloud_user: "",
+  nextcloud_folder: "Scans",
+};
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = response.headers.get("content-type")?.includes("application/json")
+    ? await response.json()
+    : {};
+  if (response.status === 401 && path !== "/api/login") {
+    window.dispatchEvent(new Event("scansnap-logout"));
+    throw new Error("Sitzung abgelaufen. Bitte erneut anmelden.");
+  }
+  if (!response.ok) throw new Error(data.error || data.message || `Anfrage fehlgeschlagen (${response.status}).`);
+  return data;
+}
+
+function Icon({ name, className = "" }) {
+  const paths = {
+    scan: html`<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M4 12h16M8 9v6m4-6v6m4-6v6"/>`,
+    cloud: html`<path d="M7 18a4 4 0 1 1 .8-7.92A5.5 5.5 0 0 1 18.5 11H19a3 3 0 1 1 0 6h-1M12 12v8m-3-3 3 3 3-3"/>`,
+    save: html`<path d="M5 4h12l3 3v13H4V4h1Zm2 0v6h9V4M8 20v-7h8v7"/>`,
+    refresh: html`<path d="M20 7v5h-5M4 17v-5h5m-4.1-3A8 8 0 0 1 18 7l2 5M4 12l2 5a8 8 0 0 0 13.1-2"/>`,
+    logout: html`<path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>`,
+    file: html`<path d="M6 3h8l5 5v13H6V3Zm8 0v5h5M9 13h7M9 17h7"/>`,
+  };
+  return html`<svg className=${`h-4 w-4 shrink-0 ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+}
+
+function Toggle({ checked, onChange, label, detail }) {
+  return html`
+    <label className="flex cursor-pointer items-center justify-between gap-5 py-3">
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-zinc-200">${label}</span>
+        ${detail && html`<span className="mt-1 block text-xs text-zinc-500">${detail}</span>`}
+      </span>
+      <span className=${`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus-within:ring-4 focus-within:ring-emerald-400/20 ${checked ? "bg-emerald-400" : "bg-zinc-700"}`}>
+        <input className="peer sr-only" type="checkbox" checked=${checked} onChange=${onChange} aria-label=${label} />
+        <span className=${`pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${checked ? "translate-x-5" : "translate-x-0"}`}></span>
+      </span>
+    </label>
+  `;
+}
+
+function ThemeSwitcher({ mode, onChange }) {
+  const choices = [["system", "System"], ["light", "Hell"], ["dark", "Dunkel"]];
+  return html`
+    <div role="group" aria-label="Farbschema" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/10 bg-zinc-950/50 p-1">
+      ${choices.map(([value, label]) => html`<button key=${value} type="button" aria-pressed=${mode === value} onClick=${() => onChange(value)} className=${`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${mode === value ? "bg-white/10 text-zinc-100 shadow-sm" : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"}`}>${label}</button>`)}
+    </div>
+  `;
+}
+
+function ConfigPage() {
+  const [themeMode, setThemeMode] = useState(() => window.localStorage.getItem("scansnap-theme") || "system");
+  const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [config, setConfig] = useState(defaults);
+  const [nextcloudPassword, setNextcloudPassword] = useState("");
+  const [passwordConfigured, setPasswordConfigured] = useState(false);
+  const [scanner, setScanner] = useState({ available: false, devices: [], message: "Wird geprüft …" });
+  const [scanbd, setScanbd] = useState("unknown");
+  const [job, setJob] = useState({ state: "idle", message: "Noch kein Scan gestartet." });
+  const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      document.documentElement.dataset.theme = themeMode === "system" ? (preference.matches ? "dark" : "light") : themeMode;
+      window.localStorage.setItem("scansnap-theme", themeMode);
+    };
+    applyTheme();
+    preference.addEventListener("change", applyTheme);
+    return () => preference.removeEventListener("change", applyTheme);
+  }, [themeMode]);
+
+  function notify(text, error = false) {
+    setToast({ text, error });
+    window.clearTimeout(notify.timeout);
+    notify.timeout = window.setTimeout(() => setToast(null), 4200);
+  }
+
+  function update(field, value) {
+    setConfig(current => ({ ...current, [field]: value }));
+  }
+
+  async function loadConfig() {
+    const data = await api("/api/config");
+    setConfig({
+      ...defaults,
+      ...data,
+      scan_source: data.scan_source || defaults.scan_source,
+      scan_mode: data.scan_mode || defaults.scan_mode,
+      scan_resolution: data.scan_resolution || defaults.scan_resolution,
+      ocr_lang: data.ocr_lang || defaults.ocr_lang,
+      scan_page_width: data.scan_page_width || defaults.scan_page_width,
+      scan_page_height: data.scan_page_height || defaults.scan_page_height,
+      blank_stddev: data.blank_stddev || defaults.blank_stddev,
+      nextcloud_folder: data.nextcloud_folder || defaults.nextcloud_folder,
+    });
+    setPasswordConfigured(data.nextcloud_password_set);
+  }
+
+  async function refreshStatus() {
+    const data = await api("/api/status");
+    setScanner(data.scanner);
+    setScanbd(data.scanbd);
+    if (data.job.state !== "idle") setJob(data.job);
+  }
+
+  useEffect(() => {
+    let live = true;
+    api("/api/session")
+      .then(async session => {
+        if (!live) return;
+        if (session.authenticated) {
+          setAuthenticated(true);
+          await loadConfig();
+          await refreshStatus();
+        }
+      })
+      .catch(error => live && setLoginError(error.message))
+      .finally(() => live && setReady(true));
+    const onLogout = () => setAuthenticated(false);
+    window.addEventListener("scansnap-logout", onLogout);
+    return () => {
+      live = false;
+      window.removeEventListener("scansnap-logout", onLogout);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    let live = true;
+    const poll = async () => {
+      try {
+        const data = await api("/api/status");
+        if (!live) return;
+        setScanner(data.scanner);
+        setScanbd(data.scanbd);
+        if (data.job.state !== "idle") setJob(data.job);
+      } catch (error) {
+        if (live) setJob(current => current.state === "idle" ? { ...current, message: error.message } : current);
+      }
+    };
+    const timer = window.setInterval(poll, 4000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [authenticated]);
+
+  async function login(event) {
+    event.preventDefault();
+    setLoginError("");
+    try {
+      await api("/api/login", { method: "POST", body: JSON.stringify({ password: loginPassword }) });
+      setLoginPassword("");
+      setAuthenticated(true);
+      await loadConfig();
+      await refreshStatus();
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  }
+
+  async function saveConfig(quiet = false) {
+    const payload = { ...config, nextcloud_password: nextcloudPassword };
+    const result = await api("/api/config", { method: "PUT", body: JSON.stringify(payload) });
+    setNextcloudPassword("");
+    setPasswordConfigured(result.config.nextcloud_password_set);
+    setMessage("Auf dem Pi gespeichert.");
+    setMessageError(false);
+    if (!quiet) notify("Einstellungen gespeichert.");
+  }
+
+  async function checkScanner() {
+    setBusy(true);
+    try {
+      const result = await api("/api/test/scanner", { method: "POST", body: "{}" });
+      notify(result.message || "Scanner gefunden.");
+      await refreshStatus();
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkNextcloud() {
+    setBusy(true);
+    try {
+      await saveConfig(true);
+      const result = await api("/api/test/nextcloud", { method: "POST", body: "{}" });
+      notify(result.message);
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startScan(testOnly) {
+    setBusy(true);
+    setJob(current => ({ ...current, message: "Einstellungen werden gespeichert …" }));
+    try {
+      await saveConfig(true);
+      const result = await api(testOnly ? "/api/scan/test" : "/api/scan", { method: "POST", body: "{}" });
+      setJob(result.job);
+      await refreshStatus();
+    } catch (error) {
+      setJob(current => ({ ...current, message: error.message }));
+      notify(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      await api("/api/logout", { method: "POST", body: "{}" });
+    } finally {
+      setAuthenticated(false);
+      setReady(true);
+    }
+  }
+
+  const duplex = config.scan_source === "ADF Duplex";
+  const running = job.state === "running";
+
+  if (!ready) return html`<div className="grid min-h-screen place-items-center text-sm text-zinc-500">Lade Scannerstatus …</div>`;
+  if (!authenticated) return html`
+    <main className="grid min-h-[calc(100vh-72px)] place-items-center px-4 py-10">
+      <form onSubmit=${login} className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900/70 p-8 shadow-2xl shadow-black/30 backdrop-blur-2xl sm:p-10">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-emerald-300/20 bg-emerald-400/10 text-emerald-300">${React.createElement(Icon, { name: "file", className: "h-5 w-5" })}</span><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">Scanner appliance</span></span></div>
+          ${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}
+        </div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">Anmeldung</div>
+        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">Willkommen zurück</h1>
+        <p className="mb-7 text-sm leading-6 text-zinc-400">Web-Passwort eingeben, um den Scanner zu verwalten.</p>
+        <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="loginPassword">Web-Passwort</label>
+        <input id="loginPassword" type="password" autoComplete="current-password" required value=${loginPassword} onChange=${event => setLoginPassword(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-zinc-950/70 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
+        <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">Anmelden</button>
+        ${loginError && html`<p className="mt-4 text-sm text-rose-300" role="alert">${loginError}</p>`}
+      </form>
+    </main>
+  `;
+
+  return html`
+    <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-10 lg:px-8 lg:py-10">
+      <aside className="min-w-0">
+        <nav className="flex gap-1 overflow-x-auto lg:sticky lg:top-24 lg:grid lg:overflow-visible" aria-label="Hauptnavigation">
+          <a className="rounded-lg border border-emerald-300/15 bg-emerald-400/10 px-3 py-2 text-sm font-medium text-emerald-200" href="#overview">Übersicht</a>
+          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#scan">Scannen</a>
+          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#settings">Einstellungen</a>
+        </nav>
+      </aside>
+
+      <main className="min-w-0">
+        <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${scanner.available ? "ScanSnap iX500" : "ScanSnap Appliance"}</div>
+            <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Scanner-Zentrale</h1>
+            <p className="m-0 text-sm text-zinc-400">${scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "USB-Scanner und Scanprofil verwalten"}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}<button type="button" onClick=${logout} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white">${React.createElement(Icon, { name: "logout" })}Abmelden</button></div>
+        </header>
+
+        <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
+          ${React.createElement(Status, { label: "Scanner", value: scanner.available ? "Verbunden" : "Nicht gefunden", ok: scanner.available, detail: scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
+          ${React.createElement(Status, { label: "Scan-Button", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
+          ${React.createElement(Status, { label: "Letzter Auftrag", value: job.state === "running" ? "Läuft" : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen") : "Noch kein Scan", detail: job.message })}
+        </section>
+
+        <section id="scan" className="mb-9 scroll-mt-6">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div><h2 className="mb-1 text-lg font-semibold text-white">Scan starten</h2><p className="m-0 text-sm text-zinc-500">Testscan bleibt lokal; reguläre Scans gehen nach Nextcloud.</p></div>
+            <button type="button" disabled=${busy} onClick=${checkScanner} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}Scanner prüfen</button>
+          </div>
+          <div className="rounded-xl border border-emerald-300/15 bg-gradient-to-br from-emerald-950/60 via-zinc-900/80 to-zinc-900/80 p-5 shadow-2xl shadow-black/20 backdrop-blur-xl sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div><div className="flex items-center gap-2 text-base font-semibold text-white">${React.createElement(Icon, { name: "scan", className: "text-emerald-300" })}Dokument erfassen</div><p className="mb-0 mt-1 text-sm text-zinc-400">${config.scan_resolution} dpi · ${duplex ? "Duplex" : "Vorderseite"} · ${config.scan_mode}</p></div>
+              <span className=${`rounded-full border px-2.5 py-1 text-xs font-medium ${running ? "border-amber-300/20 bg-amber-300/10 text-amber-200" : "border-white/10 bg-white/[0.04] text-zinc-400"}`}>${running ? "Scan läuft" : "Bereit"}</span>
+            </div>
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <button type="button" disabled=${busy || running} onClick=${() => startScan(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "file" })}Testscan erstellen</button>
+              <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Scannen &amp; senden</button>
+              ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">PDF öffnen</a>`}
+            </div>
+            <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${job.message}</div>
+          </div>
+        </section>
+
+        <section id="settings" className="scroll-mt-6">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div><h2 className="mb-1 text-lg font-semibold text-white">Konfiguration</h2><p className="m-0 text-sm text-zinc-500">Scanprofil und WebDAV-Ziel</p></div>
+            <button type="button" disabled=${busy} onClick=${checkNextcloud} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Verbindung testen</button>
+          </div>
+          <form onSubmit=${async event => { event.preventDefault(); setBusy(true); try { await saveConfig(); } catch (error) { setMessage(error.message); setMessageError(true); } finally { setBusy(false); } }} className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-2xl shadow-black/20 backdrop-blur-xl">
+            <div className="grid gap-8 p-5 sm:p-6 lg:grid-cols-2">
+              <section className="min-w-0">
+                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="scan" className="text-emerald-300" />Scanprofil</div>
+                <div className="mb-4 grid grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: duplex, onChange: event => update("scan_source", event.target.checked ? "ADF Duplex" : "ADF Front"), label: "Duplex-Scan", detail: "Vorder- und Rückseite" })}</div>
+                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: Number(config.blank_stddev) > 0, onChange: event => update("blank_stddev", event.target.checked ? "6" : "0"), label: "Leerseiten entfernen", detail: "Automatische Erkennung" })}</div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  ${React.createElement(SelectField, { id: "mode", label: "Farbmodus", value: config.scan_mode, onChange: value => update("scan_mode", value), options: [["Color", "Farbe"], ["Gray", "Graustufen"], ["Lineart", "Schwarzweiß"]] })}
+                  ${React.createElement(SelectField, { id: "resolution", label: "Auflösung", value: config.scan_resolution, onChange: value => update("scan_resolution", value), options: [["200", "200 dpi"], ["300", "300 dpi"], ["600", "600 dpi"]] })}
+                  ${React.createElement(SelectField, { id: "ocr", label: "OCR-Sprache", value: config.ocr_lang, onChange: value => update("ocr_lang", value), options: [["deu+eng", "Deutsch + Englisch"], ["deu", "Deutsch"], ["eng", "Englisch"]] })}
+                  ${React.createElement(RangeField, { label: "Leerseiten-Schwelle", value: config.blank_stddev, disabled: Number(config.blank_stddev) === 0, onChange: value => update("blank_stddev", value) })}
+                  ${React.createElement(NumberField, { label: "Papierbreite", suffix: "mm", value: config.scan_page_width, onChange: value => update("scan_page_width", value) })}
+                  ${React.createElement(NumberField, { label: "Papierhöhe", suffix: "mm", value: config.scan_page_height, onChange: value => update("scan_page_height", value) })}
+                </div>
+              </section>
+
+              <section className="min-w-0">
+                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="cloud" className="text-emerald-300" />Nextcloud WebDAV</div>
+                <div className="grid gap-4">
+                  ${React.createElement(TextField, { id: "ncUrl", label: "Server-URL", type: "url", placeholder: "https://cloud.example.com", value: config.nextcloud_url, onChange: value => update("nextcloud_url", value) })}
+                  ${React.createElement(TextField, { id: "ncUser", label: "Benutzer", autoComplete: "username", value: config.nextcloud_user, onChange: value => update("nextcloud_user", value) })}
+                  <div>
+                    <label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor="ncPassword">App-Passwort <span className="ml-1 text-emerald-300">${passwordConfigured ? "gespeichert" : "nicht gesetzt"}</span></label>
+                    <input id="ncPassword" type="password" autoComplete="new-password" placeholder="Nur bei Änderung eingeben" value=${nextcloudPassword} onChange=${event => setNextcloudPassword(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
+                  </div>
+                  ${React.createElement(TextField, { id: "ncFolder", label: "Zielordner", value: config.nextcloud_folder, onChange: value => update("nextcloud_folder", value) })}
+                </div>
+              </section>
+            </div>
+            <div className="flex flex-col-reverse gap-3 border-t border-white/[0.08] bg-zinc-950/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <span className=${`min-h-5 text-xs ${messageError ? "text-rose-300" : "text-zinc-500"}`} role="status">${message}</span>
+              <button type="submit" disabled=${busy} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "save" })}Einstellungen speichern</button>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+    ${toast && html`<div className=${`fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${toast.error ? "border-rose-300/20 bg-rose-950/90 text-rose-100" : "border-white/10 bg-zinc-900/95 text-zinc-100"}`} role="status">${toast.text}</div>`}
+  `;
+}
+
+function Status({ label, value, ok, detail }) {
+  return html`
+    <div className="min-w-0 border-white/[0.08] px-4 py-3.5 sm:border-r sm:px-5 sm:py-4 last:border-r-0">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">${label}</div>
+      <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100"><span className=${`h-2 w-2 shrink-0 rounded-full ${ok ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,.55)]" : "bg-zinc-600"}`}></span><span>${value}</span></div>
+      ${detail && html`<div className="mt-1 truncate text-xs text-zinc-500" title=${detail}>${detail}</div>`}
+    </div>
+  `;
+}
+
+function TextField({ id, label, value, onChange, type = "text", placeholder = "", autoComplete = "off" }) {
+  return html`<div><label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor=${id}>${label}</label><input id=${id} type=${type} value=${value} placeholder=${placeholder} autoComplete=${autoComplete} onChange=${event => onChange(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" /></div>`;
+}
+
+function SelectField({ id, label, value, onChange, options }) {
+  return html`<div><label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor=${id}>${label}</label><select id=${id} value=${value} onChange=${event => onChange(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10">${options.map(([option, text]) => html`<option key=${option} value=${option}>${text}</option>`)}</select></div>`;
+}
+
+function NumberField({ label, suffix, value, onChange }) {
+  return html`<div><label className="mb-2 block text-xs font-medium text-zinc-400">${label} <span className="text-zinc-600">(${suffix})</span></label><input type="number" min="50" max="500" step="1" inputMode="numeric" value=${value} onChange=${event => onChange(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" /></div>`;
+}
+
+function RangeField({ label, value, onChange, disabled }) {
+  return html`<div><div className="mb-2 flex items-center justify-between gap-2"><label className="m-0 text-xs font-medium text-zinc-400">${label}</label><output className="text-xs font-semibold tabular-nums text-emerald-200">${disabled ? "Aus" : value}</output></div><input type="range" min="0" max="20" step="0.5" disabled=${disabled} value=${disabled ? "0" : value} onChange=${event => onChange(event.target.value)} className="h-2 w-full cursor-pointer accent-emerald-300 disabled:cursor-not-allowed disabled:opacity-30" /></div>`;
+}
+
+class AppBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    console.error("ScanSnap UI render failed", error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return React.createElement("main", { className: "mx-auto max-w-xl p-8 text-sm text-rose-200", role: "alert" }, "Die Konfigurationsseite konnte nicht geladen werden. Bitte Seite neu laden.");
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById("app")).render(React.createElement(AppBoundary, null, React.createElement(ConfigPage)));

@@ -1,0 +1,1 @@
+SUBSYSTEM=="usb", ATTR{idVendor}=="04c5", ATTR{idProduct}=="132b", MODE="0660", GROUP="scanner"

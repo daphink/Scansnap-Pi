@@ -6,12 +6,13 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=scansnap
-Group=scansnap
-SupplementaryGroups=scanner
+Group=scanner
+SupplementaryGroups=scansnap
 WorkingDirectory=/opt/scansnap
 EnvironmentFile=/etc/scansnap/web.env
 Environment=PYTHONUNBUFFERED=1
 Environment=SCANSNAP_WEB_PORT=8080
+Environment=SANE_CONFIG_DIR=/etc/sane.d
 ExecStart=/opt/scansnap/venv/bin/python /opt/scansnap/web.py
 Restart=on-failure
 RestartSec=3

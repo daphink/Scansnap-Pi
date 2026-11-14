@@ -17,10 +17,10 @@ DEVICE_ARGS=()
 if [ -n "$DEVICE" ]; then DEVICE_ARGS=(-d "$DEVICE"); fi
 TEST_PDF="${SCANSNAP_TEST_PDF:-/var/lib/scansnap/test/latest.pdf}"
 if [ "$ACTION" = "--test" ]; then
-  install -d "$(dirname "$TEST_PDF")"
+  mkdir -p "$(dirname "$TEST_PDF")"
   rm -f "$TEST_PDF"
 fi
-DIR="$(mktemp -d /var/tmp/scan.XXXXXX)"
+DIR="$(mktemp -d /var/tmp/scansnap-pi-scan.XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
 
 scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "${SCAN_MODE:-Color}" \
