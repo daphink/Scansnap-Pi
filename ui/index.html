@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="de" class="scroll-smooth">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScanSnap Pi · Einstellungen</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'], mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'] } } } };
+</script>
+<style type="text/tailwindcss">
+  @layer components {
+    .card { @apply rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl shadow-xl shadow-black/30 transition hover:border-white/20; }
+    .label { @apply block text-sm font-medium text-zinc-300 mb-1.5; }
+    .hint { @apply mt-1.5 text-xs text-zinc-500; }
+    .field { @apply w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition hover:border-white/25 focus:border-indigo-400/70 focus:ring-4 focus:ring-indigo-500/15; }
+    .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition active:scale-[0.97] focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/30 disabled:opacity-60; }
+    .btn-primary { @apply btn bg-white text-zinc-900 hover:bg-zinc-200; }
+    .btn-ghost { @apply btn border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10; }
+    .nav-link { @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100; }
+    .nav-link.active { @apply bg-white/10 text-white; }
+    .reveal { @apply absolute inset-y-0 right-3 text-xs text-zinc-500 transition hover:text-zinc-200; }
+  }
+  .switch { @apply relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full bg-zinc-700 transition-colors duration-200 focus-within:ring-4 focus-within:ring-indigo-500/25; }
+  .switch:has(input:checked) { @apply bg-indigo-500; }
+  .switch::after { content: ''; @apply absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200; }
+  .switch:has(input:checked)::after { transform: translateX(1.25rem); }
+  select.field { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%2371717a' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E"); background-position: right .6rem center; background-repeat: no-repeat; background-size: 1.25rem; padding-right: 2.25rem; }
+  .fade-in { animation: fade .5s ease both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body class="min-h-screen bg-zinc-950 font-sans text-zinc-100 antialiased selection:bg-indigo-500/40">
+
+<div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+  <div class="absolute -top-40 left-1/4 h-[28rem] w-[28rem] rounded-full bg-indigo-600/20 blur-[120px]"></div>
+  <div class="absolute top-1/3 -right-20 h-96 w-96 rounded-full bg-fuchsia-600/10 blur-[120px]"></div>
+</div>
+
+<header class="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/70 backdrop-blur-xl">
+  <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+    <div class="flex items-center gap-3">
+      <div class="grid h-9 w-9 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-fuchsia-500 shadow-lg shadow-indigo-500/30">
+        <svg class="h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M6 3h8l4 4v14H6V3Z M14 3v4h4 M9 13h6 M9 17h6"/></svg>
+      </div>
+      <span class="font-semibold tracking-tight">ScanSnap&nbsp;Pi</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <span class="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300 sm:inline-flex">
+        <span class="relative flex h-2 w-2"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60"></span><span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span></span>
+        Bereit
+      </span>
+      <button id="export" class="btn-primary">Speichern</button>
+    </div>
+  </div>
+</header>
+
+<div class="mx-auto grid max-w-6xl gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[14rem_1fr]">
+
+  <aside class="hidden lg:block">
+    <nav class="sticky top-24 space-y-1" id="nav">
+      <a href="#geraet" class="nav-link active">Gerät</a>
+      <a href="#scan" class="nav-link">Scan &amp; OCR</a>
+      <a href="#nextcloud" class="nav-link">Nextcloud</a>
+      <a href="#titel" class="nav-link">Titel &amp; KI</a>
+      <a href="#netzwerk" class="nav-link">Netzwerk</a>
+      <a href="#ssh" class="nav-link">SSH</a>
+    </nav>
+  </aside>
+
+  <main class="space-y-8">
+    <div class="fade-in">
+      <h1 class="text-4xl font-semibold tracking-tight sm:text-5xl">Einstellungen</h1>
+      <p class="mt-3 max-w-xl text-lg text-zinc-400">Konfiguriere deinen Raspberry&nbsp;Pi und den ScanSnap&nbsp;iX500 – Button drücken, fertig.</p>
+    </div>
+
+    <section id="geraet" class="card fade-in p-6 sm:p-8" style="animation-delay:.05s">
+      <h2 class="text-xl font-semibold tracking-tight">Gerät</h2>
+      <p class="mt-1 text-sm text-zinc-400">Grundlegende Angaben zum Raspberry Pi.</p>
+      <div class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div><label class="label" for="hostname">Hostname</label><input id="hostname" class="field" value="scansnap" placeholder="scansnap"><p class="hint">Erreichbar als <span class="font-mono" id="hostPreview">scansnap.local</span></p></div>
+        <div><label class="label" for="tz">Zeitzone</label>
+          <select id="tz" class="field"><option>Europe/Berlin</option><option>Europe/Vienna</option><option>Europe/Zurich</option><option>UTC</option></select></div>
+      </div>
+    </section>
+
+    <section id="scan" class="card fade-in p-6 sm:p-8" style="animation-delay:.1s">
+      <h2 class="text-xl font-semibold tracking-tight">Scan &amp; OCR</h2>
+      <p class="mt-1 text-sm text-zinc-400">Qualität und Texterkennung.</p>
+      <div class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div><label class="label" for="res">Auflösung</label>
+          <select id="res" class="field"><option value="200">200 dpi – schnell</option><option value="300" selected>300 dpi – empfohlen</option><option value="600">600 dpi – detailreich</option></select></div>
+        <div><label class="label" for="ocr">OCR-Sprache</label>
+          <select id="ocr" class="field"><option value="deu+eng" selected>Deutsch + Englisch</option><option value="deu">Deutsch</option><option value="eng">Englisch</option></select></div>
+      </div>
+      <div class="mt-6 divide-y divide-white/5">
+        <div class="flex items-center justify-between gap-4 py-4"><div><p class="text-sm font-medium">Leerseiten entfernen</p><p class="hint !mt-0.5">Erkennt leere Rückseiten beim Duplex-Scan.</p></div><label class="switch"><input id="blank" type="checkbox" class="sr-only" checked></label></div>
+        <div class="flex items-center justify-between gap-4 py-4"><div><p class="text-sm font-medium">Seiten automatisch begradigen &amp; drehen</p><p class="hint !mt-0.5">Deskew und Ausrichtung per OCR (immer aktiv in der Pipeline).</p></div><label class="switch"><input id="deskew" type="checkbox" class="sr-only" checked disabled></label></div>
+      </div>
+    </section>
+
+    <section id="nextcloud" class="card fade-in p-6 sm:p-8" style="animation-delay:.15s">
+      <div class="flex items-start justify-between gap-4">
+        <div><h2 class="text-xl font-semibold tracking-tight">Nextcloud</h2><p class="mt-1 text-sm text-zinc-400">Ziel für die fertigen PDFs.</p></div>
+        <button id="test" type="button" class="btn-ghost shrink-0">Verbindung testen</button>
+      </div>
+      <div class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div class="sm:col-span-2"><label class="label" for="ncUrl">Server-URL</label><input id="ncUrl" type="url" class="field" placeholder="https://cloud.example.com"></div>
+        <div><label class="label" for="ncUser">Benutzer</label><input id="ncUser" class="field" placeholder="markus" autocomplete="off"></div>
+        <div><label class="label" for="ncPw">App-Passwort</label>
+          <div class="relative"><input id="ncPw" type="password" class="field pr-16" placeholder="xxxxx-xxxxx-xxxxx" autocomplete="off"><button type="button" data-reveal="ncPw" class="reveal">Zeigen</button></div>
+          <p class="hint">Unter Einstellungen → Sicherheit erzeugen.</p></div>
+        <div class="sm:col-span-2"><label class="label" for="ncFolder">Zielordner</label><input id="ncFolder" class="field" value="Scans"></div>
+      </div>
+    </section>
+
+    <section id="titel" class="card fade-in p-6 sm:p-8" style="animation-delay:.2s">
+      <div class="flex items-center justify-between gap-4">
+        <div><h2 class="text-xl font-semibold tracking-tight">Titel &amp; KI</h2><p class="mt-1 text-sm text-zinc-400">Dateiname: <span class="font-mono text-zinc-300">2026-11-14_Telekom Rechnung.pdf</span></p></div>
+        <label class="switch"><input id="llm" type="checkbox" class="sr-only"></label>
+      </div>
+      <div id="llmBox" class="mt-6 hidden gap-5 sm:grid-cols-2">
+        <div class="sm:col-span-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">Der OCR-Text wird an die konfigurierte API gesendet.</div>
+        <div class="sm:col-span-2"><label class="label" for="llmUrl">API-URL (OpenAI-kompatibel)</label><input id="llmUrl" class="field" value="https://api.openai.com/v1"></div>
+        <div><label class="label" for="llmModel">Modell</label><input id="llmModel" class="field" value="gpt-4o-mini"></div>
+        <div><label class="label" for="llmKey">API-Key</label><div class="relative"><input id="llmKey" type="password" class="field pr-16" autocomplete="off"><button type="button" data-reveal="llmKey" class="reveal">Zeigen</button></div></div>
+      </div>
+      <p id="llmOff" class="mt-4 text-sm text-zinc-500">Aus: Titel werden lokal per Heuristik aus Absender und Dokumentart gebildet.</p>
+    </section>
+
+    <section id="netzwerk" class="card fade-in p-6 sm:p-8" style="animation-delay:.25s">
+      <h2 class="text-xl font-semibold tracking-tight">Netzwerk</h2>
+      <p class="mt-1 text-sm text-zinc-400">WLAN und IP-Adresse.</p>
+      <div class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div><label class="label" for="ssid">WLAN (SSID)</label><input id="ssid" class="field" placeholder="Leer lassen für LAN-Kabel"></div>
+        <div><label class="label" for="wifiPw">WLAN-Passwort</label><div class="relative"><input id="wifiPw" type="password" class="field pr-16" autocomplete="off"><button type="button" data-reveal="wifiPw" class="reveal">Zeigen</button></div></div>
+      </div>
+      <div class="mt-4 flex items-center justify-between gap-4 py-4"><div><p class="text-sm font-medium">DHCP verwenden</p><p class="hint !mt-0.5">Deaktivieren für eine feste IP-Adresse.</p></div><label class="switch"><input id="dhcp" type="checkbox" class="sr-only" checked></label></div>
+      <div id="staticBox" class="hidden gap-5 sm:grid-cols-3">
+        <div><label class="label" for="ip">IP / Präfix</label><input id="ip" class="field font-mono" placeholder="192.168.1.50/24"></div>
+        <div><label class="label" for="gw">Gateway</label><input id="gw" class="field font-mono" placeholder="192.168.1.1"></div>
+        <div><label class="label" for="dns">DNS</label><input id="dns" class="field font-mono" placeholder="192.168.1.1"></div>
+      </div>
+    </section>
+
+    <section id="ssh" class="card fade-in p-6 sm:p-8" style="animation-delay:.3s">
+      <h2 class="text-xl font-semibold tracking-tight">SSH</h2>
+      <p class="mt-1 text-sm text-zinc-400">Fernzugriff absichern.</p>
+      <div class="mt-6"><label class="label" for="sshKey">Öffentlicher Schlüssel</label><textarea id="sshKey" rows="3" class="field font-mono text-xs" placeholder="ssh-ed25519 AAAA… markus@mac"></textarea></div>
+      <div class="mt-2 flex items-center justify-between gap-4 py-4"><div><p class="text-sm font-medium">Passwort-Login deaktivieren</p><p class="hint !mt-0.5">Nur aktivieren, wenn oben ein Schlüssel steht.</p></div><label class="switch"><input id="noPw" type="checkbox" class="sr-only"></label></div>
+    </section>
+
+    <div class="pb-16">
+      <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <button id="copy" class="btn-ghost">System-Skript kopieren</button>
+        <button id="export2" class="btn-primary">config.env herunterladen</button>
+      </div>
+      <p class="mt-3 text-right text-xs text-zinc-600">Alles bleibt im Browser – es wird nichts übertragen. Passwörter werden nicht gespeichert.</p>
+    </div>
+  </main>
+</div>
+
+<div id="toast" class="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 translate-y-4 rounded-full border border-white/10 bg-zinc-900/90 px-5 py-2.5 text-sm opacity-0 shadow-2xl backdrop-blur-xl transition duration-300"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const FIELDS = ['hostname','tz','res','ocr','ncUrl','ncUser','ncFolder','llmUrl','llmModel','ssid','ip','gw','dns','sshKey'];
+const BOOLS = ['blank','llm','dhcp','noPw'];
+const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+function toast(msg, ok = true) {
+  const t = $('toast');
+  t.textContent = (ok ? '✓ ' : '⚠ ') + msg;
+  t.classList.remove('opacity-0', 'translate-y-4');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.add('opacity-0', 'translate-y-4'), 2600);
+}
+
+function save() {
+  const d = {};
+  FIELDS.forEach(k => d[k] = $(k).value);
+  BOOLS.forEach(k => d[k] = $(k).checked);
+  localStorage.setItem('scansnap-ui', JSON.stringify(d));
+}
+function load() {
+  const d = JSON.parse(localStorage.getItem('scansnap-ui') || '{}');
+  FIELDS.forEach(k => { if (k in d) $(k).value = d[k]; });
+  BOOLS.forEach(k => { if (k in d) $(k).checked = d[k]; });
+}
+
+function sync() {
+  $('hostPreview').textContent = ($('hostname').value || 'scansnap') + '.local';
+  const llm = $('llm').checked, dhcp = $('dhcp').checked;
+  $('llmBox').classList.toggle('hidden', !llm);
+  $('llmBox').classList.toggle('grid', llm);
+  $('llmOff').classList.toggle('hidden', llm);
+  $('staticBox').classList.toggle('hidden', dhcp);
+  $('staticBox').classList.toggle('grid', !dhcp);
+}
+
+function configEnv() {
+  const l = [
+    `NEXTCLOUD_URL=${$('ncUrl').value}`,
+    `NEXTCLOUD_USER=${$('ncUser').value}`,
+    `NEXTCLOUD_APP_PASSWORD=${$('ncPw').value}`,
+    `NEXTCLOUD_FOLDER=${$('ncFolder').value}`,
+    `OCR_LANG=${$('ocr').value}`,
+    `SCAN_RESOLUTION=${$('res').value}`,
+    `BLANK_STDDEV=${$('blank').checked ? 6 : 0}`,
+  ];
+  if ($('llm').checked) l.push(`LLM_URL=${$('llmUrl').value}`, `LLM_API_KEY=${$('llmKey').value}`, `LLM_MODEL=${$('llmModel').value}`);
+  return l.join('\n') + '\n';
+}
+
+function systemScript() {
+  const s = ['#!/bin/bash', 'set -euo pipefail',
+    `hostnamectl set-hostname ${q($('hostname').value)}`,
+    `timedatectl set-timezone ${q($('tz').value)}`];
+  if ($('ssid').value) s.push(`nmcli device wifi connect ${q($('ssid').value)} password ${q($('wifiPw').value)}`);
+  if (!$('dhcp').checked) s.push(`nmcli connection modify "$(nmcli -t -f NAME connection show --active | head -n1)" ipv4.method manual ipv4.addresses ${q($('ip').value)} ipv4.gateway ${q($('gw').value)} ipv4.dns ${q($('dns').value)}`);
+  const key = $('sshKey').value.trim();
+  if (key) s.push(`U=\${SUDO_USER:-$USER}; H=$(getent passwd "$U" | cut -d: -f6)`, `install -d -m 700 -o "$U" "$H/.ssh"`, `echo ${q(key)} >> "$H/.ssh/authorized_keys"`, `chown "$U" "$H/.ssh/authorized_keys"`);
+  if ($('noPw').checked && key) s.push(`echo 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/10-nopw.conf`, `systemctl reload ssh`);
+  return s.join('\n') + '\n';
+}
+
+function download() {
+  save();
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([configEnv()], { type: 'text/plain' })), download: 'config.env' });
+  a.click();
+  toast('config.env geladen → nach /etc/scansnap/ kopieren');
+}
+
+document.querySelectorAll('input, select, textarea').forEach(el => el.addEventListener('input', () => { sync(); save(); }));
+document.querySelectorAll('[data-reveal]').forEach(b => b.addEventListener('click', () => {
+  const i = $(b.dataset.reveal), show = i.type === 'password';
+  i.type = show ? 'text' : 'password'; b.textContent = show ? 'Verbergen' : 'Zeigen';
+}));
+$('export').onclick = $('export2').onclick = download;
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(systemScript()); toast('Skript kopiert – auf dem Pi mit sudo ausführen'); }
+  catch { toast('Kopieren nicht möglich', false); }
+};
+$('test').onclick = async () => {
+  const url = $('ncUrl').value.replace(/\/$/, '');
+  if (!url) return toast('Bitte zuerst eine URL eingeben', false);
+  const b = $('test'); b.textContent = 'Teste …'; b.disabled = true;
+  try { await fetch(url + '/status.php', { mode: 'no-cors' }); toast('Server erreichbar'); }
+  catch { toast('Server nicht erreichbar', false); }
+  b.textContent = 'Verbindung testen'; b.disabled = false;
+};
+
+const links = [...document.querySelectorAll('#nav a')];
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) links.forEach(a => a.classList.toggle('active', a.hash === '#' + e.target.id));
+}), { rootMargin: '-30% 0px -60% 0px' });
+document.querySelectorAll('main section').forEach(s => io.observe(s));
+
+load(); sync();
+</script>
+</body>
+</html>
