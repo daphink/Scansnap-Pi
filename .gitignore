@@ -1,0 +1,4 @@
+config.env
+*.nsf
+__pycache__/
+.venv/
