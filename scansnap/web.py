@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import fcntl
 import os
 import re
 import secrets
@@ -12,11 +13,14 @@ import subprocess
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
+from collections import deque
+from queue import Empty, Queue
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
@@ -25,6 +29,8 @@ UI_FILE = Path(os.environ.get("SCANSNAP_UI_FILE", str(ROOT / "ui" / "index.html"
 APP_FILE = Path(os.environ.get("SCANSNAP_APP_FILE", str(ROOT / "ui" / "app.js")))
 CONFIG_FILE = Path(os.environ.get("SCANSNAP_CONFIG", "/etc/scansnap/config.env"))
 TEST_PDF = Path(os.environ.get("SCANSNAP_TEST_PDF", "/var/lib/scansnap/test/latest.pdf"))
+SCAN_LOG = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
+SCAN_LOCK = Path("/var/lib/scansnap/scan.lock")
 SCAN_SCRIPT = Path(os.environ.get("SCANSNAP_SCAN_SCRIPT", str(ROOT / "scan.sh")))
 WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD", "")
 HOST = os.environ.get("SCANSNAP_WEB_HOST", "0.0.0.0")
@@ -38,6 +44,8 @@ CONFIG_FIELDS = {
     "NEXTCLOUD_FOLDER": "nextcloud_folder",
     "SCAN_SOURCE": "scan_source",
     "SCAN_MODE": "scan_mode",
+    "SCAN_SMOOTH_BACKGROUND": "scan_smooth_background",
+    "SCAN_AUTO_PAPER": "scan_auto_paper",
     "SCAN_RESOLUTION": "scan_resolution",
     "SCAN_PAGE_WIDTH": "scan_page_width",
     "SCAN_PAGE_HEIGHT": "scan_page_height",
@@ -46,13 +54,13 @@ CONFIG_FIELDS = {
 }
 RESOLUTIONS = {"200", "300", "600"}
 SOURCES = {"ADF Duplex", "ADF Front"}
-MODES = {"Color", "Gray", "Lineart"}
+MODES = {"Auto", "Color", "Gray", "Lineart"}
 OCR_LANGUAGES = {"deu+eng", "deu", "eng"}
 
 _sessions: dict[str, float] = {}
 _sessions_lock = threading.Lock()
 _job_lock = threading.Lock()
-_job = {"id": None, "state": "idle", "kind": None, "started_at": None, "finished_at": None, "message": "Noch kein Scan gestartet."}
+_job = {"id": None, "state": "idle", "kind": None, "phase": "idle", "pages_scanned": 0, "pages_total": None, "started_at": None, "finished_at": None, "message": "Noch kein Scan gestartet."}
 _scanner_cache: tuple[float, dict] | None = None
 _scanner_cache_lock = threading.Lock()
 
@@ -79,6 +87,10 @@ def read_config() -> dict[str, str]:
 def public_config() -> dict:
     values = read_config()
     result = {field: values.get(key, "") for key, field in CONFIG_FIELDS.items()}
+    result["scan_auto_paper"] = values.get("SCAN_AUTO_PAPER", "1")
+    result["scan_smooth_background"] = values.get(
+        "SCAN_SMOOTH_BACKGROUND", values.get("SCAN_REMOVE_BACKGROUND", "1")
+    )
     result["nextcloud_password_set"] = bool(
         values.get("NEXTCLOUD_APP_PASSWORD")
         and not values["NEXTCLOUD_APP_PASSWORD"].lower().startswith("xxxxx")
@@ -96,6 +108,14 @@ def validate_config(data: dict, current: dict[str, str]) -> dict[str, str]:
         raise ValueError("Ungültige Scanquelle.")
     if values.get("SCAN_MODE", "Color") not in MODES:
         raise ValueError("Ungültiger Scanmodus.")
+    smooth_background = values.get("SCAN_SMOOTH_BACKGROUND", values.get("SCAN_REMOVE_BACKGROUND", "1"))
+    if smooth_background not in {"0", "1"}:
+        raise ValueError("Ungültige Papierglättung.")
+    values["SCAN_SMOOTH_BACKGROUND"] = smooth_background
+    values.pop("SCAN_REMOVE_BACKGROUND", None)
+    if values.get("SCAN_AUTO_PAPER", "1") not in {"0", "1"}:
+        raise ValueError("Ungültige automatische Papiergrößenerkennung.")
+    values["SCAN_AUTO_PAPER"] = values.get("SCAN_AUTO_PAPER", "1")
     if values.get("SCAN_RESOLUTION", "300") not in RESOLUTIONS:
         raise ValueError("Auflösung muss 200, 300 oder 600 dpi sein.")
     if values.get("OCR_LANG", "deu+eng") not in OCR_LANGUAGES:
@@ -135,7 +155,7 @@ def save_config(values: dict[str, str]) -> None:
     content = "".join(f"{key}={shlex.quote(value)}\n" for key, value in sorted(values.items()))
     descriptor, temporary = tempfile.mkstemp(prefix="config.", dir=CONFIG_FILE.parent, text=True)
     try:
-        os.fchmod(descriptor, 0o600)
+        os.fchmod(descriptor, 0o640)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(content)
             stream.flush()
@@ -149,19 +169,43 @@ def save_config(values: dict[str, str]) -> None:
         raise
 
 
+def scan_lock_busy() -> bool:
+    try:
+        with SCAN_LOCK.open("rb") as stream:
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return False
+
+
 def scanner_status(force: bool = False) -> dict:
     global _scanner_cache
     now = time.monotonic()
+    if scan_lock_busy():
+        with _scanner_cache_lock:
+            devices = _scanner_cache[1].get("devices", []) if _scanner_cache else []
+            state = {
+                "available": True,
+                "busy": True,
+                "devices": devices,
+                "message": "Scan und Verarbeitung laufen; Scanner ist belegt.",
+            }
+            _scanner_cache = (now, state)
+        return dict(state)
     with _scanner_cache_lock:
-        if not force and _scanner_cache and now - _scanner_cache[0] < 8:
+        if not force and _scanner_cache and not _scanner_cache[1].get("busy") and now - _scanner_cache[0] < 8:
             return dict(_scanner_cache[1])
     try:
         result = subprocess.run(["scanimage", "-L"], capture_output=True, text=True, timeout=12, check=False)
         output = (result.stdout + result.stderr).strip()
         devices = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("device `")]
-        state = {"available": bool(devices), "devices": devices, "message": output or "Keine Scanner gefunden."}
+        state = {"available": bool(devices), "busy": False, "devices": devices, "message": output or "Keine Scanner gefunden."}
     except (OSError, subprocess.TimeoutExpired) as exc:
-        state = {"available": False, "devices": [], "message": f"scanimage konnte nicht ausgeführt werden: {exc}"}
+        state = {"available": False, "busy": False, "devices": [], "message": f"scanimage konnte nicht ausgeführt werden: {exc}"}
     with _scanner_cache_lock:
         _scanner_cache = (now, state)
     return dict(state)
@@ -192,9 +236,117 @@ def nextcloud_test(values: dict[str, str]) -> None:
     requests.delete(probe, auth=auth, timeout=15).raise_for_status()
 
 
+def nextcloud_folders(values: dict[str, str], folder: str) -> list[dict[str, str]]:
+    base = values.get("NEXTCLOUD_URL", "").rstrip("/")
+    username = values.get("NEXTCLOUD_USER", "")
+    password = values.get("NEXTCLOUD_APP_PASSWORD", "")
+    if not base or not username or not password or password.lower().startswith("xxxxx"):
+        raise ValueError("Bitte URL, Benutzer und gespeichertes App-Passwort prüfen.")
+    parts = list(filter(None, folder.strip("/").split("/")))
+    if any(part in {".", ".."} for part in parts):
+        raise ValueError("Ungültiger Nextcloud-Ordnerpfad.")
+
+    root = f"{base}/remote.php/dav/files/{quote(username, safe='')}"
+    requested = root + ("/" + "/".join(quote(part, safe="") for part in parts) if parts else "")
+    response = requests.request(
+        "PROPFIND",
+        requested,
+        auth=(username, password),
+        headers={"Depth": "1", "Content-Type": "application/xml"},
+        data=b'<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+        timeout=15,
+    )
+    if response.status_code == 401:
+        raise ValueError("Nextcloud hat Benutzer oder App-Passwort abgelehnt.")
+    if response.status_code != 207:
+        raise ValueError(f"Nextcloud-Ordner konnten nicht geladen werden (HTTP {response.status_code}).")
+
+    root_path = unquote(urlsplit(root).path).rstrip("/")
+    requested_parts = unquote(urlsplit(requested).path).removeprefix(root_path).strip("/").split("/")
+    folders = []
+    requested_parts = [] if requested_parts == [""] else requested_parts
+    try:
+        document = ET.fromstring(response.content)
+    except ET.ParseError as exc:
+        raise ValueError("Nextcloud hat eine ungültige Ordnerantwort zurückgegeben.") from exc
+    for item in document.iter():
+        if item.tag.rsplit("}", 1)[-1] != "response":
+            continue
+        href = next((child.text for child in item.iter() if child.tag.rsplit("}", 1)[-1] == "href"), None)
+        is_collection = any(child.tag.rsplit("}", 1)[-1] == "collection" for child in item.iter())
+        if not href or not is_collection:
+            continue
+        item_path = unquote(urlsplit(href).path).rstrip("/")
+        if not item_path.startswith(root_path + "/"):
+            continue
+        item_parts = item_path[len(root_path) + 1:].split("/")
+        if len(item_parts) != len(requested_parts) + 1 or item_parts[:-1] != requested_parts:
+            continue
+        child_name = item_parts[-1]
+        if child_name:
+            folders.append({"name": child_name, "path": "/".join([*requested_parts, child_name])})
+    return sorted(folders, key=lambda item: item["name"].casefold())
+
+
 def job_snapshot() -> dict:
     with _job_lock:
         return dict(_job)
+
+
+def read_scan_log(limit: int = 120) -> list[dict[str, str]]:
+    entries = deque(maxlen=limit)
+    timestamp = ""
+    timestamp_pattern = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s*(.*)$")
+    try:
+        with SCAN_LOG.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                line = line.strip()
+                if not line:
+                    continue
+                match = timestamp_pattern.match(line)
+                if match:
+                    timestamp, line = match.groups()
+                if line:
+                    entries.append({"timestamp": timestamp, "message": line[:2000]})
+    except FileNotFoundError:
+        return []
+    return list(entries)
+
+
+def scan_progress(line: str) -> dict | None:
+    match = re.search(r"\bScanning page (\d+)", line)
+    if match:
+        page = int(match.group(1))
+        return {"phase": "scan", "pages_scanned": page - 1, "pages_total": None, "message": f"Scanne Seite {page} …"}
+    match = re.search(r"\bScanned page (\d+)", line)
+    if match:
+        page = int(match.group(1))
+        return {"phase": "scan", "pages_scanned": page, "pages_total": None, "message": f"Seite {page} erfasst …"}
+    match = re.search(r"Batch terminated, (\d+) pages scanned", line)
+    if match:
+        pages = int(match.group(1))
+        return {"phase": "processing", "pages_scanned": pages, "pages_total": pages, "message": f"Einzug beendet; {pages} Seiten werden verarbeitet …"}
+    match = re.search(r"Start processing (\d+) pages concurrently", line)
+    if match:
+        pages = int(match.group(1))
+        return {"phase": "processing", "pages_scanned": pages, "pages_total": pages, "message": f"OCR-Verarbeitung für {pages} Seiten …"}
+    if "page is facing" in line:
+        return {"phase": "processing", "message": "Seitenausrichtung wird geprüft …"}
+    if "Postprocessing" in line:
+        return {"phase": "optimizing", "message": "PDF wird optimiert …"}
+    if "Image optimization ratio:" in line:
+        return {"phase": "optimizing", "message": "PDF-Kompression abgeschlossen …"}
+    if line.startswith("Hochgeladen:"):
+        return {"phase": "upload", "message": f"Upload abgeschlossen: {line.partition(':')[2].strip()}"}
+    if line.startswith("Testscan erstellt:"):
+        return {"phase": "complete", "message": "Test-PDF wird bereitgestellt …"}
+    return None
+
+
+def read_process_output(stream, output_queue: Queue) -> None:
+    for line in stream:
+        output_queue.put(line.rstrip())
+    output_queue.put(None)
 
 
 def run_scan(job_id: str, kind: str) -> None:
@@ -202,19 +354,58 @@ def run_scan(job_id: str, kind: str) -> None:
     if kind == "test":
         command.append("--test")
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
-        output = (result.stdout + result.stderr).strip()
-        state = "done" if result.returncode == 0 else "error"
-        message = output[-3000:] or ("Testscan erstellt." if kind == "test" else "Scan abgeschlossen.")
-        if result.returncode and not output:
-            message = f"Scan fehlgeschlagen (Exit {result.returncode})."
-    except subprocess.TimeoutExpired:
-        state, message = "error", "Scan nach 30 Minuten abgebrochen."
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        output_queue = Queue()
+        reader = threading.Thread(target=read_process_output, args=(process.stdout, output_queue), daemon=True)
+        reader.start()
+        output = []
+        deadline = time.monotonic() + 1800
+        timed_out = False
+        stream_closed = False
+        while not stream_closed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                process.kill()
+                process.wait()
+                timed_out = True
+                break
+            try:
+                line = output_queue.get(timeout=min(0.25, remaining))
+            except Empty:
+                if process.poll() is not None and not reader.is_alive():
+                    break
+                continue
+            if line is None:
+                stream_closed = True
+                continue
+            if line:
+                output.append(line[:2000])
+                if len(output) > 300:
+                    del output[:100]
+                progress = scan_progress(line)
+                if progress:
+                    with _job_lock:
+                        if _job["id"] == job_id:
+                            _job.update(progress)
+        reader.join(timeout=1)
+        if timed_out:
+            state, message = "error", "Scan nach 30 Minuten abgebrochen."
+            process.stdout.close()
+        else:
+            return_code = process.wait()
+            output_text = "\n".join(output).strip()
+            state = "done" if return_code == 0 else "error"
+            result_line = next((line for line in reversed(output) if line.startswith(("Hochgeladen:", "Testscan erstellt:"))), "")
+            message = result_line or ("Testscan abgeschlossen." if kind == "test" else "Scan abgeschlossen.")
+            if return_code and not output_text:
+                message = f"Scan fehlgeschlagen (Exit {return_code})."
+            elif return_code:
+                message = output_text[-3000:]
     except OSError as exc:
         state, message = "error", f"Scan-Skript konnte nicht gestartet werden: {exc}"
     with _job_lock:
         if _job["id"] == job_id:
-            _job.update({"state": state, "finished_at": datetime.now(timezone.utc).isoformat(), "message": message})
+            _job.update({"state": state, "phase": "complete" if state == "done" else "error", "finished_at": datetime.now(timezone.utc).isoformat(), "message": message})
 
 
 def start_scan(kind: str) -> dict:
@@ -226,6 +417,9 @@ def start_scan(kind: str) -> dict:
             "id": job_id,
             "state": "running",
             "kind": kind,
+            "phase": "starting",
+            "pages_scanned": 0,
+            "pages_total": None,
             "started_at": datetime.now(timezone.utc).isoformat(),
             "finished_at": None,
             "message": "Scan läuft …",
@@ -333,6 +527,8 @@ class Handler(BaseHTTPRequestHandler):
                 "scanbd": service or "unknown",
                 "job": job_snapshot(),
             })
+        elif path == "/api/log":
+            self.send_json(200, {"entries": read_scan_log()})
         elif path == "/api/config":
             self.send_json(200, public_config())
         elif path == "/api/scan/test/latest.pdf":
@@ -386,6 +582,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/test/scanner":
                 result = scanner_status(force=True)
                 self.send_json(200 if result["available"] else 503, result)
+            elif path == "/api/nextcloud/folders":
+                values = read_config()
+                folder = str(data.get("path", ""))
+                self.send_json(200, {"path": folder.strip("/"), "folders": nextcloud_folders(values, folder)})
             elif path == "/api/test/nextcloud":
                 nextcloud_test(read_config())
                 self.send_json(200, {"ok": True, "message": "WebDAV-Schreibtest erfolgreich; Testdatei wurde wieder entfernt."})

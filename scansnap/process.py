@@ -47,12 +47,65 @@ def is_blank(path: Path) -> bool:
 def build_pdf(pages, out: Path):
     raw = out.with_suffix(".raw.pdf")
     raw.write_bytes(img2pdf.convert([str(p) for p in pages]))
+    scan_mode = os.environ.get("SCAN_MODE", "Color")
+    image_compression = "jpeg" if scan_mode in {"Gray", "Color", "Auto"} else "lossless"
     subprocess.run(
         ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--deskew", "--rotate-pages",
-         "--optimize", "1", "--output-type", "pdf", str(raw), str(out)],
+         "--rotate-pages-threshold", "8",
+         "--optimize", "2", "--output-type", "pdfa-2", "--pdfa-image-compression", image_compression,
+         "--jpeg-quality", "82", str(raw), str(out)],
         check=True,
     )
     raw.unlink()
+
+
+def classify_auto_page(path: Path) -> str:
+    with Image.open(path) as source:
+        color_sample = source.convert("RGB")
+        color_sample.thumbnail((512, 512))
+        total = color_sample.width * color_sample.height
+        color_pixels = sum(
+            max(red, green, blue) - min(red, green, blue) >= 28
+            and 30 <= (red + green + blue) // 3 <= 245
+            for red, green, blue in color_sample.getdata()
+        )
+        if total and color_pixels / total >= 0.001:
+            return "Color"
+
+        gray_sample = source.convert("L")
+        gray_sample.thumbnail((512, 512))
+        histogram = gray_sample.histogram()
+        total = sum(histogram)
+        if not total:
+            return "Gray"
+        dark_ratio = sum(histogram[:32]) / total
+        light_ratio = sum(histogram[240:]) / total
+        midtone_ratio = sum(histogram[32:240]) / total
+        if dark_ratio >= 0.002 and light_ratio >= 0.65 and midtone_ratio <= 0.025:
+            return "Lineart"
+        return "Gray"
+
+
+def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
+    prepared_pages = []
+    for index, page in enumerate(pages, start=1):
+        profile = classify_auto_page(page)
+        if profile == "Color":
+            prepared_pages.append(page)
+            print(f"Automatik: Seite {index} -> Farbe")
+            continue
+
+        with Image.open(page) as source:
+            prepared = source.convert("L")
+            if profile == "Lineart":
+                prepared = prepared.point(lambda value: 255 if value >= 180 else 0, mode="1")
+            output = output_dir / f"page-{index:04d}.png"
+            prepared.save(output, format="PNG", dpi=(resolution, resolution))
+            prepared_pages.append(output)
+        print(f"Automatik: Seite {index} -> {'Schwarzweiß' if profile == 'Lineart' else 'Graustufen'}")
+    return prepared_pages
 
 
 def pdf_text(pdf: Path) -> str:
@@ -143,6 +196,8 @@ def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     if not pages:
         sys.exit("Keine Seiten gefunden.")
     with tempfile.TemporaryDirectory() as tmp:
+        if os.environ.get("SCAN_MODE", "Color") == "Auto":
+            pages = prepare_auto_pages(pages, Path(tmp) / "auto-pages")
         pdf = Path(tmp) / "scan.pdf"
         build_pdf(pages, pdf)
         if no_upload:

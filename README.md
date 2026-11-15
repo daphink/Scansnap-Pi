@@ -1,5 +1,8 @@
 # Scansnap-Pi
 
+## Projektüberblick
+ScanSnap-Pi macht aus einem Raspberry Pi und einem ScanSnap einen selbstgehosteten Dokumenten-Workflow: Papier wird digitalisiert, aufbereitet, per OCR durchsuchbar gemacht und als benannte PDF für Nextcloud bereitgestellt. Testscans können lokal geprüft werden. Gerätetaste und Weboberfläche steuern denselben Scanprozess; die Weboberfläche verwaltet Profile und Zielordner und zeigt Status sowie Protokoll.
+
 Button am Fujitsu ScanSnap iX500 drücken → Duplex-Scan → OCR → `YYYY-MM-DD_Titel.pdf` in Nextcloud.
 
 ## Ablauf
@@ -14,9 +17,9 @@ Titel (Absender + Dokumentart per Heuristik; optional per LLM), Upload via WebDA
 4. Unter „Einstellungen“ Nextcloud-URL, Benutzer und App-Passwort eintragen und speichern. „Nextcloud testen“ prüft den Zielordner mit einer temporären Datei, die danach gelöscht wird.
 5. „Scanner prüfen“ kontrolliert die SANE-Erkennung. „Testscan erstellen“ scannt und verarbeitet ein PDF mit OCR, ohne es hochzuladen. Erst „Scannen & nach Nextcloud senden“ lädt Dokumente hoch.
 
-SANE verwendet das eingebaute `fujitsu`-Backend; eine separate Firmwaredatei ist nicht erforderlich. Lokale SANE-Clients greifen über `net:localhost` zu, damit `scanbm` den Scanner während eines Scans vom Button-Polling freigeben kann. Scanquelle, Farbe, Auflösung, Papierformat, OCR-Sprache und Leerseiten-Schwelle werden in der Weboberfläche gespeichert und auch beim Druck auf den Scannerknopf verwendet.
+SANE verwendet das eingebaute `fujitsu`-Backend; eine separate Firmwaredatei ist nicht erforderlich. Lokale SANE-Clients greifen über `net:localhost` zu, damit `scanbm` den Scanner während eines Scans vom Button-Polling freigeben kann. Scanquelle, Scanprofil (Automatik, Schwarzweiß, Graustufen oder Farbe), automatische Papiergrößenerkennung, Papierglättung, Auflösung, OCR-Sprache und Leerseiten-Schwelle werden in der Weboberfläche gespeichert und auch beim Druck auf den Scannerknopf verwendet. Automatik scannt in Farbe und klassifiziert jede Seite nach Farbanteil und Tonwerten; unsichere Seiten bleiben Graustufen. Die automatische Papiererkennung nutzt den Fujitsu-Randbeschnitt und die Längenautomatik; sie kann durch vollständiges Puffern etwas langsamer sein. Bei ausgeschalteter Papiererkennung gelten die manuell eingestellte Breite und Höhe. Das Farbprofil wählt einen weißen Scannerhintergrund; die iX500-Glättung kann feine Details abschwächen. Das Schwarzweißprofil verwendet eine leicht erhöhte Lineart-Schwelle, um schwache Striche zu erhalten. Farb- und Graustufen-PDFs werden mit JPEG-Qualität 82 komprimiert; Schwarzweiß bleibt verlustfrei.
 
-Der Webdienst verwendet HTTP und ist für ein vertrauenswürdiges Heimnetz gedacht. Den Port 8080 nicht ins Internet weiterleiten.
+Das Scanprotokoll in der Weboberfläche zeigt die letzten 120 mit Datum und Uhrzeit versehenen Einträge von Button- und Webscans; Datum, Uhrzeit und Ereignis sind sortierbar, neue Einträge stehen oben. Der Log wird bei 1 MiB begrenzt. Der Webdienst verwendet HTTP und ist für ein vertrauenswürdiges Heimnetz gedacht. Den Port 8080 nicht ins Internet weiterleiten.
 Das Farbschema kann pro Browser auf „System“, „Hell“ oder „Dunkel“ gestellt werden. „System“ folgt automatisch der Farbpräferenz von Betriebssystem und Browser.
 
 ## Deinstallation
@@ -30,4 +33,4 @@ Der Button-Name im Filter (`^scan.*`) in [scanbd.conf](deploy/scanbd.conf) kann 
 
 ## Hinweis
 Mit `LLM_URL` wird der OCR-Text an die konfigurierte API gesendet – nur nutzen, wenn das okay ist.
-Hardwaretest am Pi: SANE erkennt den iX500 und `scanbd` hat einen physischen Tastendruck erkannt. Der erste Scanversuch endete jedoch mit `sane_start: Error during device I/O`; der vollständige Scan-/OCR-/Upload-Ablauf ist noch nicht erfolgreich bestätigt.
+Hardwaretest am Pi: SANE erkennt den iX500 und `scanbd` hat einen physischen Tastendruck erkannt. Nach einem anfänglichen `sane_start: Error during device I/O` wurden zwei Seiten erfolgreich gescannt, per OCR verarbeitet und nach Nextcloud hochgeladen.
