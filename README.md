@@ -1,9 +1,15 @@
 # Scansnap-Pi
 
 ## Projektüberblick
-ScanSnap-Pi macht aus einem Raspberry Pi und einem ScanSnap einen selbstgehosteten Dokumenten-Workflow: Papier wird digitalisiert, aufbereitet, per OCR durchsuchbar gemacht und als benannte PDF für Nextcloud bereitgestellt. Testscans können lokal geprüft werden. Gerätetaste und Weboberfläche steuern denselben Scanprozess; die Weboberfläche verwaltet Profile und Zielordner und zeigt Status sowie Protokoll.
+ScanSnap-Pi verwandelt einen Raspberry Pi mit Fujitsu ScanSnap iX500 in ein selbstgehostetes System zum Digitalisieren und Ablegen von Dokumenten.
 
-Button am Fujitsu ScanSnap iX500 drücken → Duplex-Scan → OCR → `YYYY-MM-DD_Titel.pdf` in Nextcloud.
+**Funktionen**
+- Scannen per Gerätetaste oder Weboberfläche mit demselben Ablauf.
+- Duplex-Scan und Profile für Automatik, Schwarzweiß, Graustufen und Farbe.
+- Automatische Papiergrößenerkennung, auch für Bons und Sonderformate.
+- OCR und Erstellung durchsuchbarer PDFs mit automatisch ermitteltem Datum und Titel.
+- Ablage fertiger Scans in Nextcloud per WebDAV; Testscans bleiben lokal.
+- Weboberfläche zum Verwalten der Einstellungen sowie für Scannerstatus und Scanprotokoll.
 
 ## Ablauf
 `scanbd` erkennt den Button → [scan.sh](scansnap/scan.sh) scannt mit den gespeicherten Parametern → [process.py](scansnap/process.py):
