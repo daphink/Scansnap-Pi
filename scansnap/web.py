@@ -26,6 +26,10 @@ from urllib.parse import quote, unquote, urlsplit
 import requests
 
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
+try:
+    APP_VERSION = (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="ascii").strip()
+except OSError:
+    APP_VERSION = "unknown"
 UI_FILE = Path(os.environ.get("SCANSNAP_UI_FILE", str(ROOT / "ui" / "index.html")))
 APP_FILE = Path(os.environ.get("SCANSNAP_APP_FILE", str(ROOT / "ui" / "app.js")))
 FAVICON_FILE = Path(os.environ.get("SCANSNAP_FAVICON_FILE", str(ROOT / "ui" / "favicon.svg")))
@@ -441,7 +445,7 @@ def start_scan(kind: str) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ScanSnapPi/1.0.1"
+    server_version = f"ScanSnapPi/{APP_VERSION}"
 
     def log_message(self, fmt: str, *args) -> None:
         print(f"{self.log_date_time_string()} {self.address_string()} {fmt % args}")

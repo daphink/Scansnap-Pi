@@ -11,6 +11,8 @@ ScanSnap-Pi verwandelt einen Raspberry Pi mit Fujitsu ScanSnap iX500 in ein selb
 - Ablage fertiger Scans in Nextcloud per WebDAV; Testscans bleiben lokal.
 - Weboberfläche zum Verwalten der Einstellungen, für Scannerstatus und Scanprotokoll sowie zum sicheren Abbrechen laufender Scans.
 
+Die Projektversion steht zentral in [VERSION](VERSION) und wird im HTTP-Server-Header verwendet.
+
 ## Ablauf
 `scanbd` erkennt den Button → [scan.sh](scansnap/scan.sh) scannt mit den gespeicherten Parametern → [process.py](scansnap/process.py):
 Leerseiten entfernen, PDF + OCR (`ocrmypdf`, deu+eng), Datum aus dem Text (erstes plausibles, sonst heute),

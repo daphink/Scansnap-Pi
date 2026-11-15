@@ -77,6 +77,7 @@ python3 -m venv /opt/scansnap/venv
 install -m 755 scansnap/scan.sh /opt/scansnap/scan.sh
 install -m 755 scansnap/scan-button.sh /opt/scansnap/scan-button.sh
 install -m 644 scansnap/process.py scansnap/web.py /opt/scansnap/
+install -m 644 VERSION /opt/scansnap/VERSION
 backup_config /usr/local/sbin/scansnap-reset scansnap-reset-helper
 backup_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers
 install -d -o root -g root -m 755 /usr/local/sbin /etc/sudoers.d
