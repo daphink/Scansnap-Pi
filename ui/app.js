@@ -333,7 +333,11 @@ function ConfigPage() {
   }
 
   const duplex = config.scan_source === "ADF Duplex";
-  const running = job.state === "running";
+  const hardwareScanRunning = scanner.busy && job.state !== "running";
+  const running = job.state === "running" || scanner.busy;
+  const currentStatusMessage = hardwareScanRunning
+    ? (scanLog.length ? scanLog[scanLog.length - 1].message : "Scan über die Gerätetaste läuft …")
+    : job.message;
   const sortedScanLog = scanLog
     .map((entry, index) => ({ entry, index }))
     .sort((left, right) => {
@@ -362,12 +366,12 @@ function ConfigPage() {
     <main className="grid min-h-[calc(100vh-72px)] place-items-center px-4 py-10">
       <form onSubmit=${login} className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900/70 p-8 shadow-2xl shadow-black/30 backdrop-blur-2xl sm:p-10">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-emerald-300/20 bg-emerald-400/10 text-emerald-300">${React.createElement(Icon, { name: "file", className: "h-5 w-5" })}</span><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">Scanner appliance</span></span></div>
+          <div className="flex min-w-0 items-center gap-3"><img src="/favicon.svg" alt="" className="h-11 w-11 shrink-0" /><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">Dokumente digitalisieren</span></span></div>
           ${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}
         </div>
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">Anmeldung</div>
-        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">Willkommen zurück</h1>
-        <p className="mb-7 text-sm leading-6 text-zinc-400">Web-Passwort eingeben, um den Scanner zu verwalten.</p>
+        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">Dokumente scannen</h1>
+        <p className="mb-7 text-sm leading-6 text-zinc-400">Melde dich mit deinem Web-Passwort an, um Scans und Einstellungen zu verwalten.</p>
         <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="loginPassword">Web-Passwort</label>
         <input id="loginPassword" type="password" autoComplete="current-password" required value=${loginPassword} onChange=${event => setLoginPassword(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-zinc-950/70 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
         <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">Anmelden</button>
@@ -390,42 +394,42 @@ function ConfigPage() {
       <main className="min-w-0">
         <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${scanner.available ? "ScanSnap iX500" : "ScanSnap Appliance"}</div>
-            <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Scanner-Zentrale</h1>
-            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? "Scan und Verarbeitung laufen" : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "USB-Scanner und Scanprofil verwalten"}</p>
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${scanner.available ? "ScanSnap iX500" : "ScanSnap Pi"}</div>
+            <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">ScanSnap Pi</h1>
+            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? "Scan und Verarbeitung laufen" : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "Scannerstatus und Scanprofile verwalten"}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}<button type="button" onClick=${logout} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white">${React.createElement(Icon, { name: "logout" })}Abmelden</button></div>
         </header>
 
         <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
-          ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "In Verarbeitung" : scanner.available ? "Verbunden" : "Nicht gefunden", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
-          ${React.createElement(Status, { label: "Scan-Button", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
-          ${React.createElement(Status, { label: "Letzter Auftrag", value: job.state === "running" ? (scanPhaseLabels[job.phase] || "Läuft") : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen") : "Noch kein Scan", detail: job.message })}
+          ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "In Verarbeitung" : scanner.available ? "Verbunden" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
+          ${React.createElement(Status, { label: "Scanner-Taste", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
+          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "In Verarbeitung · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
         </section>
 
         <section id="scan" className="mb-9 scroll-mt-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="mb-1 text-lg font-semibold text-white">Scan starten</h2><p className="m-0 text-sm text-zinc-500">Testscan bleibt lokal; reguläre Scans gehen nach Nextcloud.</p></div>
-            <button type="button" disabled=${busy} onClick=${checkScanner} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}Scanner prüfen</button>
+            <div><h2 className="mb-1 text-lg font-semibold text-white">Scannen</h2><p className="m-0 text-sm text-zinc-500">Testscans bleiben auf dem Pi. Fertige Dokumente werden in Nextcloud gespeichert.</p></div>
+            <button type="button" disabled=${busy} onClick=${checkScanner} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}Verbindung prüfen</button>
           </div>
           <div className="rounded-xl border border-emerald-300/15 bg-gradient-to-br from-emerald-950/60 via-zinc-900/80 to-zinc-900/80 p-5 shadow-2xl shadow-black/20 backdrop-blur-xl sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div><div className="flex items-center gap-2 text-base font-semibold text-white">${React.createElement(Icon, { name: "scan", className: "text-emerald-300" })}Dokument erfassen</div><p className="mb-0 mt-1 text-sm text-zinc-400">${config.scan_resolution} dpi · ${duplex ? "Duplex" : "Vorderseite"} · ${profileLabels[config.scan_mode] || config.scan_mode}</p></div>
-              <span className=${`rounded-full border px-2.5 py-1 text-xs font-medium ${running ? "border-amber-300/20 bg-amber-300/10 text-amber-200" : "border-white/10 bg-white/[0.04] text-zinc-400"}`}>${running ? (scanPhaseLabels[job.phase] || "Wird vorbereitet") : "Bereit"}</span>
+              <div><div className="flex items-center gap-2 text-base font-semibold text-white">${React.createElement(Icon, { name: "scan", className: "text-emerald-300" })}Scanauftrag</div><p className="mb-0 mt-1 text-sm text-zinc-400">${config.scan_resolution} dpi · ${duplex ? "Duplex" : "Vorderseite"} · ${profileLabels[config.scan_mode] || config.scan_mode}</p></div>
+              <span className=${`rounded-full border px-2.5 py-1 text-xs font-medium ${running ? "border-amber-300/20 bg-amber-300/10 text-amber-200" : "border-white/10 bg-white/[0.04] text-zinc-400"}`}>${running ? (hardwareScanRunning ? "Gerätetaste · Läuft" : (scanPhaseLabels[job.phase] || "Wird vorbereitet")) : "Bereit"}</span>
             </div>
             <div className="mt-5 flex flex-col gap-2 sm:flex-row">
               <button type="button" disabled=${busy || running} onClick=${() => startScan(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "file" })}Testscan erstellen</button>
-              <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Scannen & senden</button>
-              ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">PDF öffnen</a>`}
+              <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Scannen und speichern</button>
+              ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">Test-PDF öffnen</a>`}
             </div>
-            <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${job.message}</div>
+            <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${currentStatusMessage}</div>
           </div>
         </section>
 
         <section id="settings" className="scroll-mt-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="mb-1 text-lg font-semibold text-white">Konfiguration</h2><p className="m-0 text-sm text-zinc-500">Scanprofil und WebDAV-Ziel</p></div>
-            <button type="button" disabled=${busy} onClick=${checkNextcloud} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Verbindung testen</button>
+            <div><h2 className="mb-1 text-lg font-semibold text-white">Einstellungen</h2><p className="m-0 text-sm text-zinc-500">Scanoptionen und Ablageort</p></div>
+            <button type="button" disabled=${busy} onClick=${checkNextcloud} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Nextcloud testen</button>
           </div>
           <form onSubmit=${async event => { event.preventDefault(); setBusy(true); try { await saveConfig(); } catch (error) { setMessage(error.message); setMessageError(true); } finally { setBusy(false); } }} className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-2xl shadow-black/20 backdrop-blur-xl">
             <div className="grid gap-8 p-5 sm:p-6 lg:grid-cols-2">
@@ -455,7 +459,7 @@ function ConfigPage() {
               </section>
 
               <section className="min-w-0">
-                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="cloud" className="text-emerald-300" />Nextcloud WebDAV</div>
+                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="cloud" className="text-emerald-300" />Nextcloud</div>
                 <div className="grid gap-4">
                   ${React.createElement(TextField, { id: "ncUrl", label: "Server-URL", type: "url", placeholder: "https://cloud.example.com", value: config.nextcloud_url, onChange: value => update("nextcloud_url", value) })}
                   ${React.createElement(TextField, { id: "ncUser", label: "Benutzer", autoComplete: "username", value: config.nextcloud_user, onChange: value => update("nextcloud_user", value) })}

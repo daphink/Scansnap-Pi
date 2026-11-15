@@ -92,19 +92,18 @@ def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
         profile = classify_auto_page(page)
-        if profile == "Color":
-            prepared_pages.append(page)
-            print(f"Automatik: Seite {index} -> Farbe")
-            continue
-
         with Image.open(page) as source:
-            prepared = source.convert("L")
+            if profile == "Color":
+                prepared = source.convert("RGB")
+            else:
+                prepared = source.convert("L")
             if profile == "Lineart":
                 prepared = prepared.point(lambda value: 255 if value >= 180 else 0, mode="1")
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)
-        print(f"Automatik: Seite {index} -> {'Schwarzweiß' if profile == 'Lineart' else 'Graustufen'}")
+        label = {"Color": "Farbe", "Gray": "Graustufen", "Lineart": "Schwarzweiß"}[profile]
+        print(f"Automatik: Seite {index} -> {label}")
     return prepared_pages
 
 

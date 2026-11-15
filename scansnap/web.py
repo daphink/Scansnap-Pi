@@ -27,6 +27,7 @@ import requests
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
 UI_FILE = Path(os.environ.get("SCANSNAP_UI_FILE", str(ROOT / "ui" / "index.html")))
 APP_FILE = Path(os.environ.get("SCANSNAP_APP_FILE", str(ROOT / "ui" / "app.js")))
+FAVICON_FILE = Path(os.environ.get("SCANSNAP_FAVICON_FILE", str(ROOT / "ui" / "favicon.svg")))
 CONFIG_FILE = Path(os.environ.get("SCANSNAP_CONFIG", "/etc/scansnap/config.env"))
 TEST_PDF = Path(os.environ.get("SCANSNAP_TEST_PDF", "/var/lib/scansnap/test/latest.pdf"))
 SCAN_LOG = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
@@ -492,15 +493,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
-        if path in {"/", "/app.js"}:
-            asset = UI_FILE if path == "/" else APP_FILE
+        assets = {
+            "/": (UI_FILE, "text/html; charset=utf-8"),
+            "/app.js": (APP_FILE, "text/javascript; charset=utf-8"),
+            "/favicon.svg": (FAVICON_FILE, "image/svg+xml"),
+        }
+        if path in assets:
+            asset, content_type = assets[path]
             try:
                 body = asset.read_bytes()
             except OSError:
                 self.send_error(404, "Weboberfläche nicht installiert")
                 return
             self.send_response(200)
-            content_type = "text/html; charset=utf-8" if path == "/" else "text/javascript; charset=utf-8"
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")

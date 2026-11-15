@@ -78,6 +78,7 @@ install -m 755 scansnap/scan.sh /opt/scansnap/scan.sh
 install -m 644 scansnap/process.py scansnap/web.py /opt/scansnap/
 install -d -m 755 /opt/scansnap/ui
 install -m 644 ui/index.html /opt/scansnap/ui/index.html
+install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg
 [ -f /etc/scansnap/config.env ] || install -o scansnap -g scanner -m 640 deploy/config.env.example /etc/scansnap/config.env
 chown scansnap:scanner /etc/scansnap/config.env
 chmod 640 /etc/scansnap/config.env
