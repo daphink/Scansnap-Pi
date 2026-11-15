@@ -3,6 +3,12 @@
 ## Project
 ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. A button or the authenticated web UI starts the same scan pipeline: `scanbd` -> `scansnap/scan.sh` -> OCR/PDF processing -> optional Nextcloud WebDAV upload.
 
+## Pi access
+- From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
+- The web UI is at `http://scansnap-pi:8080/`; installed application files are under `/opt/scansnap`.
+- Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
+- Before restarting services or deploying, check `/var/lib/scansnap/scan.lock` using `sudo -n flock -n /var/lib/scansnap/scan.lock -c true`. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
+
 ## Scanner architecture
 - Use SANE's built-in `fujitsu` backend; this project does not need a proprietary driver or firmware file.
 - `scanbd` opens the scanner directly using `/etc/scanbd/dll.conf`. Keep it on `fujitsu`.
