@@ -441,7 +441,7 @@ def start_scan(kind: str) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ScanSnapPi/1.0"
+    server_version = "ScanSnapPi/1.0.1"
 
     def log_message(self, fmt: str, *args) -> None:
         print(f"{self.log_date_time_string()} {self.address_string()} {fmt % args}")
