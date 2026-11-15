@@ -75,7 +75,14 @@ chmod 660 /var/lib/scansnap/scan.lock
 python3 -m venv /opt/scansnap/venv
 /opt/scansnap/venv/bin/pip install -r requirements.txt
 install -m 755 scansnap/scan.sh /opt/scansnap/scan.sh
+install -m 755 scansnap/scan-button.sh /opt/scansnap/scan-button.sh
 install -m 644 scansnap/process.py scansnap/web.py /opt/scansnap/
+backup_config /usr/local/sbin/scansnap-reset scansnap-reset-helper
+backup_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers
+install -d -o root -g root -m 755 /usr/local/sbin /etc/sudoers.d
+install -o root -g root -m 755 deploy/scansnap-reset.py /usr/local/sbin/scansnap-reset
+install -o root -g root -m 440 deploy/scansnap-reset.sudoers /etc/sudoers.d/scansnap-reset
+visudo -cf /etc/sudoers.d/scansnap-reset
 install -d -m 755 /opt/scansnap/ui
 install -m 644 ui/index.html /opt/scansnap/ui/index.html
 install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg

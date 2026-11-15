@@ -14,6 +14,19 @@ fi
 exec 9>/var/lib/scansnap/scan.lock
 flock -n 9 || { echo "Scanner ist bereits in Benutzung." >&2; exit 75; }
 
+SCAN_PID_FILE="/var/lib/scansnap/scan.pid"
+PROC_STAT="$(<"/proc/$$/stat")"
+PROC_STAT="${PROC_STAT##*) }"
+read -r -a PROC_FIELDS <<< "$PROC_STAT"
+if [ "${#PROC_FIELDS[@]}" -le 19 ] || ! [[ "${PROC_FIELDS[19]}" =~ ^[0-9]+$ ]]; then
+  echo "Scanprozess konnte nicht registriert werden." >&2
+  exit 1
+fi
+PID_TMP="$(mktemp /var/lib/scansnap/scan.pid.XXXXXX)"
+printf '%s %s\n' "$$" "${PROC_FIELDS[19]}" > "$PID_TMP"
+chmod 660 "$PID_TMP"
+mv -f "$PID_TMP" "$SCAN_PID_FILE"
+
 LOG_FILE="/var/lib/scansnap/scan.log"
 if [ -f "$LOG_FILE" ] && [ "$(stat -c '%s' "$LOG_FILE")" -gt 1048576 ]; then
   LOG_TMP="$(mktemp /var/lib/scansnap/scan.log.XXXXXX)"

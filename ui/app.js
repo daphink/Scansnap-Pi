@@ -33,6 +33,7 @@ const scanPhaseLabels = {
   optimizing: "PDF",
   upload: "Upload",
   complete: "Fertig",
+  cancelled: "Abgebrochen",
   error: "Fehler",
 };
 
@@ -59,6 +60,7 @@ function Icon({ name, className = "" }) {
     cloud: html`<path d="M7 18a4 4 0 1 1 .8-7.92A5.5 5.5 0 0 1 18.5 11H19a3 3 0 1 1 0 6h-1M12 12v8m-3-3 3 3 3-3"/>`,
     save: html`<path d="M5 4h12l3 3v13H4V4h1Zm2 0v6h9V4M8 20v-7h8v7"/>`,
     refresh: html`<path d="M20 7v5h-5M4 17v-5h5m-4.1-3A8 8 0 0 1 18 7l2 5M4 12l2 5a8 8 0 0 0 13.1-2"/>`,
+    cancel: html`<path d="M6 6l12 12M18 6 6 18"/>`,
     logout: html`<path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>`,
     file: html`<path d="M6 3h8l5 5v13H6V3Zm8 0v5h5M9 13h7M9 17h7"/>`,
     folder: html`<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 4h18"/>`,
@@ -323,6 +325,21 @@ function ConfigPage() {
     }
   }
 
+  async function cancelScan() {
+    if (!window.confirm("Scan sofort abbrechen? Der Einzug stoppt. Entferne danach eventuell verbliebene Blätter aus dem Scanner.")) return;
+    setBusy(true);
+    try {
+      const result = await api("/api/scan/cancel", { method: "POST", body: "{}" });
+      setJob(result.job);
+      notify(result.message);
+      await refreshStatus();
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function logout() {
     try {
       await api("/api/logout", { method: "POST", body: "{}" });
@@ -404,7 +421,7 @@ function ConfigPage() {
         <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
           ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "In Verarbeitung" : scanner.available ? "Verbunden" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
           ${React.createElement(Status, { label: "Scanner-Taste", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
-          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "In Verarbeitung · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
+          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "In Verarbeitung · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : job.state === "cancelled" ? "Abgebrochen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
         </section>
 
         <section id="scan" className="mb-9 scroll-mt-6">
@@ -420,6 +437,7 @@ function ConfigPage() {
             <div className="mt-5 flex flex-col gap-2 sm:flex-row">
               <button type="button" disabled=${busy || running} onClick=${() => startScan(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "file" })}Testscan erstellen</button>
               <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Scannen und speichern</button>
+              ${running && html`<button type="button" disabled=${busy} onClick=${cancelScan} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-rose-300/30 bg-rose-400/10 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-400/20 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cancel" })}Scan abbrechen</button>`}
               ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">Test-PDF öffnen</a>`}
             </div>
             <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${currentStatusMessage}</div>

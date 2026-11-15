@@ -88,6 +88,8 @@ restore_config() {
 }
 
 restore_config /etc/scanbd/scanbd.conf scanbd.conf yes
+restore_config /usr/local/sbin/scansnap-reset scansnap-reset-helper yes
+restore_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers yes
 restore_config /etc/scanbd/dll.conf scanbd-dll.conf
 restore_config /etc/scanbd/sane.d/dll.conf sane-dll.conf yes
 restore_config /etc/scanbd/sane.d/fujitsu.conf fujitsu.conf

@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import socket
 import subprocess
 import tempfile
@@ -355,7 +356,14 @@ def run_scan(job_id: str, kind: str) -> None:
     if kind == "test":
         command.append("--test")
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        )
         output_queue = Queue()
         reader = threading.Thread(target=read_process_output, args=(process.stdout, output_queue), daemon=True)
         reader.start()
@@ -366,7 +374,10 @@ def run_scan(job_id: str, kind: str) -> None:
         while not stream_closed:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                process.kill()
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 process.wait()
                 timed_out = True
                 break
@@ -405,7 +416,7 @@ def run_scan(job_id: str, kind: str) -> None:
     except OSError as exc:
         state, message = "error", f"Scan-Skript konnte nicht gestartet werden: {exc}"
     with _job_lock:
-        if _job["id"] == job_id:
+        if _job["id"] == job_id and _job["state"] != "cancelled":
             _job.update({"state": state, "phase": "complete" if state == "done" else "error", "finished_at": datetime.now(timezone.utc).isoformat(), "message": message})
 
 
@@ -591,6 +602,41 @@ class Handler(BaseHTTPRequestHandler):
                 values = read_config()
                 folder = str(data.get("path", ""))
                 self.send_json(200, {"path": folder.strip("/"), "folders": nextcloud_folders(values, folder)})
+            elif path == "/api/scan/cancel":
+                with _job_lock:
+                    web_job_id = _job["id"] if _job["state"] == "running" else None
+                try:
+                    result = subprocess.run(
+                        ["/usr/bin/sudo", "-n", "/usr/local/sbin/scansnap-reset"],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    self.send_json(503, {"error": "Scan konnte nicht sicher abgebrochen werden."})
+                    return
+                if result.returncode:
+                    error = result.stderr.strip() or "Scan konnte nicht sicher abgebrochen werden."
+                    self.send_json(409, {"error": error})
+                    return
+                now = datetime.now(timezone.utc).isoformat()
+                with _job_lock:
+                    if web_job_id and _job["id"] == web_job_id:
+                        if _job["state"] != "done":
+                            _job.update({"state": "cancelled", "phase": "cancelled", "finished_at": now, "message": "Scan abgebrochen."})
+                    else:
+                        _job.update({
+                            "id": secrets.token_hex(8),
+                            "state": "cancelled",
+                            "kind": "button",
+                            "phase": "cancelled",
+                            "started_at": now,
+                            "finished_at": now,
+                            "message": "Scan über die Scanner-Taste abgebrochen.",
+                        })
+                    job = dict(_job)
+                self.send_json(200, {"job": job, "message": "Scan abgebrochen."})
             elif path == "/api/test/nextcloud":
                 nextcloud_test(read_config())
                 self.send_json(200, {"ok": True, "message": "WebDAV-Schreibtest erfolgreich; Testdatei wurde wieder entfernt."})
