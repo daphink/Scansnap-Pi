@@ -26,8 +26,11 @@ from urllib.parse import quote, unquote, urlsplit
 import requests
 
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
+VERSION_FILE = ROOT / "VERSION"
+if not VERSION_FILE.is_file():
+    VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
 try:
-    APP_VERSION = (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="ascii").strip()
+    APP_VERSION = VERSION_FILE.read_text(encoding="ascii").strip()
 except OSError:
     APP_VERSION = "unknown"
 UI_FILE = Path(os.environ.get("SCANSNAP_UI_FILE", str(ROOT / "ui" / "index.html")))
