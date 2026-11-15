@@ -40,8 +40,28 @@ def env(name, default=None):
 
 
 def is_blank(path: Path) -> bool:
+    threshold = float(os.environ.get("BLANK_STDDEV", "6"))
+    if threshold <= 0:
+        return False
     img = Image.open(path).convert("L").resize((200, 280))
-    return ImageStat.Stat(img).stddev[0] < float(os.environ.get("BLANK_STDDEV", "6"))
+    if ImageStat.Stat(img).stddev[0] < threshold:
+        return True
+    histogram = img.histogram()
+    dark_ink_ratio = sum(histogram[:176]) / (img.width * img.height)
+    if dark_ink_ratio < 0.015:
+        try:
+            result = subprocess.run(
+                ["tesseract", str(path), "stdout", "-l", os.environ.get("OCR_LANG", "deu+eng"), "--psm", "6"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            result = None
+        if result is not None and result.returncode == 0 and not result.stdout.strip():
+            return True
+    return dark_ink_ratio < 0.0005
 
 
 def build_pdf(pages, out: Path):
@@ -86,6 +106,27 @@ def classify_auto_page(path: Path) -> str:
         return "Gray"
 
 
+def crop_to_content(image: Image.Image, resolution: int, margin_mm: float = 6) -> Image.Image:
+    gray = image.convert("L")
+    scale = min(1.0, 800 / max(gray.size))
+    sample_size = (max(1, round(gray.width * scale)), max(1, round(gray.height * scale)))
+    sample = gray.resize(sample_size)
+    bounds = sample.point(lambda value: 255 if value < 225 else 0).getbbox()
+    if not bounds:
+        return image
+
+    scale_x = image.width / sample.width
+    scale_y = image.height / sample.height
+    margin = max(1, round(resolution * margin_mm / 25.4))
+    left = max(0, round(bounds[0] * scale_x) - margin)
+    top = max(0, round(bounds[1] * scale_y) - margin)
+    right = min(image.width, round(bounds[2] * scale_x) + margin)
+    bottom = min(image.height, round(bounds[3] * scale_y) + margin)
+    if left == 0 and top == 0 and right == image.width and bottom == image.height:
+        return image
+    return image.crop((left, top, right, bottom))
+
+
 def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
@@ -99,6 +140,7 @@ def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
                 prepared = source.convert("L")
             if profile == "Lineart":
                 prepared = prepared.point(lambda value: 255 if value >= 180 else 0, mode="1")
+            prepared = crop_to_content(prepared, resolution)
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)

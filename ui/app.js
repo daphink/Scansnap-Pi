@@ -437,7 +437,7 @@ function ConfigPage() {
                 <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="scan" className="text-emerald-300" />Scanprofil</div>
                 <div className="mb-4 grid grid-cols-2 gap-3">
                   <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: duplex, onChange: event => update("scan_source", event.target.checked ? "ADF Duplex" : "ADF Front"), label: "Duplex-Scan", detail: "Vorder- und Rückseite" })}</div>
-                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: Number(config.blank_stddev) > 0, onChange: event => update("blank_stddev", event.target.checked ? "6" : "0"), label: "Leerseiten entfernen", detail: "Automatische Erkennung" })}</div>
+                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: Number(config.blank_stddev) > 0, onChange: event => update("blank_stddev", event.target.checked ? "6" : "0"), label: "Leerseiten entfernen", detail: "Bildinhalt und Texterkennung" })}</div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="col-span-2 min-w-0">
