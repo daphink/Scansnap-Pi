@@ -10,6 +10,7 @@ import secrets
 import shlex
 import signal
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -37,6 +38,7 @@ except OSError:
 UI_FILE = Path(os.environ.get("SCANSNAP_UI_FILE", str(ROOT / "ui" / "index.html")))
 APP_FILE = Path(os.environ.get("SCANSNAP_APP_FILE", str(ROOT / "ui" / "app.js")))
 FAVICON_FILE = Path(os.environ.get("SCANSNAP_FAVICON_FILE", str(ROOT / "ui" / "favicon.svg")))
+APPLE_TOUCH_ICON_FILE = Path(os.environ.get("SCANSNAP_APPLE_TOUCH_ICON_FILE", str(ROOT / "ui" / "apple-touch-icon.png")))
 CONFIG_FILE = Path(os.environ.get("SCANSNAP_CONFIG", "/etc/scansnap/config.env"))
 TEST_PDF = Path(os.environ.get("SCANSNAP_TEST_PDF", "/var/lib/scansnap/test/latest.pdf"))
 SCAN_LOG = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
@@ -45,6 +47,8 @@ SCAN_SCRIPT = Path(os.environ.get("SCANSNAP_SCAN_SCRIPT", str(ROOT / "scan.sh"))
 WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD", "")
 HOST = os.environ.get("SCANSNAP_WEB_HOST", "0.0.0.0")
 PORT = int(os.environ.get("SCANSNAP_WEB_PORT", "8080"))
+TLS_CERT = os.environ.get("SCANSNAP_TLS_CERT", "/etc/scansnap/tls/web.crt")
+TLS_KEY = os.environ.get("SCANSNAP_TLS_KEY", "/etc/scansnap/tls/web.key")
 SESSION_SECONDS = 12 * 60 * 60
 MAX_BODY = 16384
 
@@ -540,6 +544,7 @@ class Handler(BaseHTTPRequestHandler):
             "/": (UI_FILE, "text/html; charset=utf-8"),
             "/app.js": (APP_FILE, "text/javascript; charset=utf-8"),
             "/favicon.svg": (FAVICON_FILE, "image/svg+xml"),
+            "/apple-touch-icon.png": (APPLE_TOUCH_ICON_FILE, "image/png"),
         }
         if path in assets:
             asset, content_type = assets[path]
@@ -612,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
             with _sessions_lock:
                 _sessions[token] = time.time() + SESSION_SECONDS
             self.send_json(200, {"authenticated": True}, {
-                "Set-Cookie": f"scansnap_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+                "Set-Cookie": f"scansnap_session={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
             })
             return
         if path != "/api/logout" and not self.require_auth():
@@ -624,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             token = self.session_token()
             with _sessions_lock:
                 _sessions.pop(token, None)
-            self.send_json(200, {"authenticated": False}, {"Set-Cookie": "scansnap_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
+            self.send_json(200, {"authenticated": False}, {"Set-Cookie": "scansnap_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"})
             return
         try:
             data = self.read_json()
@@ -716,8 +721,12 @@ def main() -> None:
     if not WEB_PASSWORD:
         raise SystemExit("SCANSNAP_WEB_PASSWORD fehlt; Webdienst wird nicht gestartet.")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(TLS_CERT, TLS_KEY)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
     server.daemon_threads = True
-    print(f"ScanSnap Pi Webserver läuft auf http://{HOST}:{PORT}", flush=True)
+    print(f"ScanSnap Pi Webserver läuft auf https://{HOST}:{PORT}", flush=True)
     server.serve_forever()
 
 

@@ -133,6 +133,40 @@ class QueueTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 web.start_scan("test")
 
+    def test_web_server_wraps_socket_with_tls(self):
+        web = self.load_web()
+        server = Mock()
+        raw_socket = server.socket = object()
+        tls = Mock()
+        with patch.object(web, "WEB_PASSWORD", "test-password"), \
+             patch.object(web, "ThreadingHTTPServer", return_value=server), \
+             patch.object(web.ssl, "SSLContext", return_value=tls) as create_context, \
+             patch("builtins.print"):
+            web.main()
+
+        create_context.assert_called_once_with(web.ssl.PROTOCOL_TLS_SERVER)
+        self.assertEqual(tls.minimum_version, web.ssl.TLSVersion.TLSv1_2)
+        tls.load_cert_chain.assert_called_once_with(web.TLS_CERT, web.TLS_KEY)
+        tls.wrap_socket.assert_called_once_with(raw_socket, server_side=True)
+        server.serve_forever.assert_called_once_with()
+
+    def test_web_serves_apple_touch_icon(self):
+        web = self.load_web()
+        icon = MODULE.parent.parent / "ui" / "apple-touch-icon.png"
+        handler = web.Handler.__new__(web.Handler)
+        handler.path = "/apple-touch-icon.png"
+        handler.wfile = io.BytesIO()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+
+        with patch.object(web, "APPLE_TOUCH_ICON_FILE", icon):
+            handler.do_GET()
+
+        handler.send_response.assert_called_once_with(200)
+        handler.send_header.assert_any_call("Content-Type", "image/png")
+        self.assertEqual(handler.wfile.getvalue(), icon.read_bytes())
+
     def test_web_reports_processing_and_preserves_pending_history(self):
         web = self.load_web()
         self.enqueue()

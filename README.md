@@ -14,7 +14,12 @@ ScanSnap-Pi verwandelt einen Raspberry Pi mit Fujitsu ScanSnap iX500 in ein selb
 - Ablage fertiger Scans in Nextcloud per WebDAV; Testscans bleiben lokal.
 - Weboberfläche zum Verwalten der Einstellungen, für Scannerstatus und Scanprotokoll sowie zum sicheren Abbrechen laufender Scans.
 
-Die Projektversion steht zentral in [VERSION](VERSION) und wird im HTTP-Server-Header verwendet.
+Die Projektversion steht zentral in [VERSION](VERSION) und wird im Webserver-Header verwendet.
+
+## Version 1.2.0
+
+- Die Weboberfläche verwendet HTTPS mit einem automatisch erzeugten selbstsignierten Zertifikat.
+- Ein Apple-Touch-Icon ergänzt die Browser- und Startbildschirmdarstellung.
 
 ## Version 1.1.0
 
@@ -36,7 +41,7 @@ Die Queue übersteht einen Neustart. Unterbrochene Verarbeitungen werden erneut 
 ## Installation (Raspberry Pi OS / Debian)
 
 1. iX500 per USB anschließen und Raspberry Pi mit dem Heimnetz verbinden.
-2. Im Projektverzeichnis `sudo bash deploy/install.sh` ausführen. Das Setup installiert SANE, OCR, den Webdienst und den Queue-Worker, richtet das `fujitsu`-Backend sowie den `scanbd`/`scanbm`-Proxy ein und erzeugt ein zufälliges Web-Passwort. Bestehende Installationen erhalten die Queue durch erneutes Ausführen des Installers. Vor Updates alle Einzüge und Queue-Verarbeitungen abschließen lassen.
+2. Im Projektverzeichnis `sudo bash deploy/install.sh` ausführen. Das Setup installiert SANE, OCR, den Webdienst und den Queue-Worker, richtet das `fujitsu`-Backend sowie den `scanbd`/`scanbm`-Proxy ein, erzeugt ein selbstsigniertes HTTPS-Zertifikat und ein zufälliges Web-Passwort. Bestehende Installationen erhalten die Queue und HTTPS durch erneutes Ausführen des Installers. Vor Updates alle Einzüge und Queue-Verarbeitungen abschließen lassen.
 3. Die ausgegebene Webadresse im Browser öffnen und mit dem angezeigten Web-Passwort anmelden. Das Passwort lässt sich später mit `sudo cat /etc/scansnap/web.env` erneut anzeigen.
 4. Unter „Einstellungen“ Nextcloud-URL, Benutzer und App-Passwort eintragen und speichern. „Nextcloud testen“ prüft den Zielordner mit einer temporären Datei, die danach gelöscht wird.
 5. „Scanner prüfen“ kontrolliert die SANE-Erkennung. „Testscan erstellen“ scannt und verarbeitet ein PDF mit OCR, ohne es hochzuladen. Erst „Scannen & nach Nextcloud senden“ lädt Dokumente hoch.
@@ -46,7 +51,7 @@ Bereits eingereihte Dokumente werden dadurch nicht abgebrochen und weiterverarbe
 
 SANE verwendet das eingebaute `fujitsu`-Backend; eine separate Firmwaredatei ist nicht erforderlich. Lokale SANE-Clients greifen über `net:localhost` zu, damit `scanbm` den Scanner während eines Scans vom Button-Polling freigeben kann. Scanquelle, Scanprofil (Automatik, Schwarzweiß, Graustufen oder Farbe), automatische Papiergrößenerkennung, Papierglättung, Auflösung, OCR-Sprache und Leerseiten-Schwelle werden in der Weboberfläche gespeichert und auch beim Druck auf den Scannerknopf verwendet. Leerseiten werden anhand dunkler Bildpixel und einer OCR-Prüfung entfernt. Automatik scannt in Farbe, klassifiziert jede Seite nach Farbanteil und Tonwerten und beschneidet Außenränder mit 6 mm Sicherheitsrand; unsichere Seiten bleiben Graustufen. Die automatische Papiererkennung nutzt den Fujitsu-Randbeschnitt und die Längenautomatik; sie kann durch vollständiges Puffern etwas langsamer sein. Bei ausgeschalteter Papiererkennung gelten die manuell eingestellte Breite und Höhe. Das Farbprofil wählt einen weißen Scannerhintergrund; die iX500-Glättung kann feine Details abschwächen. Das Schwarzweißprofil verwendet eine leicht erhöhte Lineart-Schwelle, um schwache Striche zu erhalten. Farb- und Graustufen-PDFs werden mit JPEG-Qualität 82 komprimiert; Schwarzweiß bleibt verlustfrei.
 
-Das Scanprotokoll in der Weboberfläche zeigt die letzten 120 mit Datum und Uhrzeit versehenen Einträge von Button- und Webscans; Datum, Uhrzeit und Ereignis sind sortierbar, neue Einträge stehen oben. Der Log wird bei 1 MiB begrenzt. Der Webdienst verwendet HTTP und ist für ein vertrauenswürdiges Heimnetz gedacht. Den Port 8080 nicht ins Internet weiterleiten.
+Das Scanprotokoll in der Weboberfläche zeigt die letzten 120 mit Datum und Uhrzeit versehenen Einträge von Button- und Webscans; Datum, Uhrzeit und Ereignis sind sortierbar, neue Einträge stehen oben. Der Log wird bei 1 MiB begrenzt. Der Webdienst verwendet HTTPS auf Port 8080 und ist für ein vertrauenswürdiges Heimnetz gedacht. Das automatisch erzeugte Zertifikat ist selbstsigniert, daher kann der Browser beim ersten Aufruf eine Vertrauenswarnung anzeigen. Den Port 8080 nicht ins Internet weiterleiten.
 Das Farbschema kann pro Browser auf „System“, „Hell“ oder „Dunkel“ gestellt werden. „System“ folgt automatisch der Farbpräferenz von Betriebssystem und Browser.
 
 ## Deinstallation
@@ -57,7 +62,7 @@ Systempakete bleiben standardmäßig erhalten, da sie auch von anderer Software 
 
 ## Debuggen
 
-`scanimage -L`, `systemctl status scansnap-web scansnap-worker scanbd` und `journalctl -u scansnap-web -u scansnap-worker -u scanbd -f`. Die Oberfläche ist unter `http://<pi-hostname>:8080` erreichbar. Details zur Verarbeitung stehen im jeweiligen `process.log` unter `/var/lib/scansnap/queue/`.
+`scanimage -L`, `systemctl status scansnap-web scansnap-worker scanbd` und `journalctl -u scansnap-web -u scansnap-worker -u scanbd -f`. Die Oberfläche ist unter `https://<pi-hostname>:8080` erreichbar. Details zur Verarbeitung stehen im jeweiligen `process.log` unter `/var/lib/scansnap/queue/`.
 Lokale Queue-Tests ohne Scanner und ohne Upload: `python3 -m unittest discover -s tests -v`. Syntaxprüfungen: `python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py` und `bash -n deploy/install.sh deploy/uninstall.sh scansnap/scan.sh`.
 Der Button-Name im Filter (`^scan.*`) in [scanbd.conf](deploy/scanbd.conf) kann je nach Backend abweichen (`scanimage -A` zeigt Optionen).
 

@@ -89,6 +89,7 @@ install -d -m 755 /opt/scansnap/ui
 install -m 644 ui/index.html /opt/scansnap/ui/index.html
 install -m 644 ui/app.js /opt/scansnap/ui/app.js
 install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg
+install -m 644 ui/apple-touch-icon.png /opt/scansnap/ui/apple-touch-icon.png
 [ -f /etc/scansnap/config.env ] || install -o scansnap -g scanner -m 640 deploy/config.env.example /etc/scansnap/config.env
 chown scansnap:scanner /etc/scansnap/config.env
 chmod 640 /etc/scansnap/config.env
@@ -98,6 +99,33 @@ if [ ! -f /etc/scansnap/web.env ]; then
 fi
 chown root:scansnap /etc/scansnap/web.env
 chmod 640 /etc/scansnap/web.env
+
+TLS_DIR=/etc/scansnap/tls
+TLS_CERT="$TLS_DIR/web.crt"
+TLS_KEY="$TLS_DIR/web.key"
+install -d -o root -g scansnap -m 750 "$TLS_DIR"
+if [ ! -e "$TLS_CERT" ] && [ ! -e "$TLS_KEY" ]; then
+  command -v openssl >/dev/null || { echo "FEHLER: openssl wird zum Erzeugen des HTTPS-Zertifikats benötigt." >&2; exit 1; }
+  TLS_HOST="$(hostname)"
+  TLS_IP="$(hostname -I | awk '{print $1}')"
+  [ -n "$TLS_IP" ] || TLS_IP=127.0.0.1
+  TLS_TMP="$(mktemp -d "$TLS_DIR/.generate.XXXXXX")"
+  trap 'rm -rf "$TLS_TMP"' EXIT
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
+    -keyout "$TLS_TMP/web.key" -out "$TLS_TMP/web.crt" \
+    -subj "/CN=$TLS_HOST" \
+    -addext "subjectAltName=DNS:$TLS_HOST,DNS:$TLS_HOST.local,IP:$TLS_IP"
+  install -o root -g scansnap -m 640 "$TLS_TMP/web.key" "$TLS_KEY"
+  install -o root -g scansnap -m 640 "$TLS_TMP/web.crt" "$TLS_CERT"
+  rm -rf "$TLS_TMP"
+  trap - EXIT
+  touch "$STATE_DIR/tls-certificate-generated"
+elif [ ! -s "$TLS_CERT" ] || [ ! -s "$TLS_KEY" ]; then
+  echo "FEHLER: HTTPS-Zertifikat und Schlüssel müssen gemeinsam vorhanden sein: $TLS_DIR" >&2
+  exit 1
+fi
+chown root:scansnap "$TLS_CERT" "$TLS_KEY"
+chmod 640 "$TLS_CERT" "$TLS_KEY"
 
 # scanbd: Button -> scan.sh
 if [ ! -f "$STATE_DIR/scanbd-sane-dir.recorded" ]; then
@@ -167,5 +195,6 @@ systemctl start inetd.service
 systemctl start scansnap-web.service
 WEB_PASSWORD="$(sed -n 's/^SCANSNAP_WEB_PASSWORD=//p' /etc/scansnap/web.env)"
 WEB_HOST="$(hostname -I | awk '{print $1}')"
-echo "Fertig. Weboberfläche: http://${WEB_HOST:-$(hostname).local}:8080"
+echo "Fertig. Weboberfläche: https://${WEB_HOST:-$(hostname).local}:8080"
+echo "Das selbstsignierte HTTPS-Zertifikat kann beim ersten Aufruf eine Browserwarnung anzeigen."
 echo "Web-Passwort: ${WEB_PASSWORD} (erneut anzeigen: sudo cat /etc/scansnap/web.env)"

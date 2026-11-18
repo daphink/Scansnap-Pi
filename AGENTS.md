@@ -5,7 +5,7 @@ ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. 
 
 ## Pi access
 - From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
-- The web UI is at `http://scansnap-pi:8080/`; installed application files are under `/opt/scansnap`.
+- The web UI is at `https://scansnap-pi:8080/`; installed application files are under `/opt/scansnap`.
 - Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
 - Before restarting services or deploying, check `/var/lib/scansnap/scan.lock` using `sudo -n flock -n /var/lib/scansnap/scan.lock -c true`. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
 
@@ -43,3 +43,13 @@ git diff --check
 ```
 
 On the Pi, use `scanimage -L` as `scansnap` to verify the `net:localhost:fujitsu:...` path and inspect `systemctl status scansnap-web scanbd inetd`. Only run paper-feed tests with user confirmation and report hardware results separately from local UI tests.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for `daphink/Scansnap-Pi`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+This is a single-context repository. See `docs/agents/domain.md`.

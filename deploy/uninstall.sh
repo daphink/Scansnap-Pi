@@ -108,6 +108,10 @@ udevadm trigger --subsystem-match=usb --attr-match=idVendor=04c5 --attr-match=id
 rm -rf /opt/scansnap
 rm -rf /var/tmp/scansnap-pi-scan.*
 rm -rf /var/lib/scansnap/queue
+if [ -f "$STATE_DIR/tls-certificate-generated" ]; then
+  rm -f /etc/scansnap/tls/web.crt /etc/scansnap/tls/web.key
+  rmdir /etc/scansnap/tls 2>/dev/null || true
+fi
 rm -f /etc/scansnap/config.env /etc/scansnap/web.env
 rmdir /etc/scansnap 2>/dev/null || true
 if [ "$SCAN_USER_EXISTED" = no ]; then
