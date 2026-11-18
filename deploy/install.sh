@@ -69,6 +69,7 @@ fi
 install -d -m 755 /opt/scansnap
 install -d -o scansnap -g scanner -m 2750 /etc/scansnap
 install -d -o scansnap -g scanner -m 2770 /var/lib/scansnap /var/lib/scansnap/test
+install -d -o scansnap -g scanner -m 2770 /var/lib/scansnap/queue
 touch /var/lib/scansnap/scan.lock
 chown scansnap:scanner /var/lib/scansnap/scan.lock
 chmod 660 /var/lib/scansnap/scan.lock
@@ -76,7 +77,7 @@ python3 -m venv /opt/scansnap/venv
 /opt/scansnap/venv/bin/pip install -r requirements.txt
 install -m 755 scansnap/scan.sh /opt/scansnap/scan.sh
 install -m 755 scansnap/scan-button.sh /opt/scansnap/scan-button.sh
-install -m 644 scansnap/process.py scansnap/web.py /opt/scansnap/
+install -m 644 scansnap/process.py scansnap/web.py scansnap/scan_queue.py /opt/scansnap/
 install -m 644 VERSION /opt/scansnap/VERSION
 backup_config /usr/local/sbin/scansnap-reset scansnap-reset-helper
 backup_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers
@@ -86,6 +87,7 @@ install -o root -g root -m 440 deploy/scansnap-reset.sudoers /etc/sudoers.d/scan
 visudo -cf /etc/sudoers.d/scansnap-reset
 install -d -m 755 /opt/scansnap/ui
 install -m 644 ui/index.html /opt/scansnap/ui/index.html
+install -m 644 ui/app.js /opt/scansnap/ui/app.js
 install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg
 [ -f /etc/scansnap/config.env ] || install -o scansnap -g scanner -m 640 deploy/config.env.example /etc/scansnap/config.env
 chown scansnap:scanner /etc/scansnap/config.env
@@ -145,7 +147,10 @@ udevadm control --reload-rules
 udevadm trigger --subsystem-match=usb --attr-match=idVendor=04c5 --attr-match=idProduct=132b
 
 install -m 644 deploy/scansnap-web.service /etc/systemd/system/scansnap-web.service
+install -m 644 deploy/scansnap-worker.service /etc/systemd/system/scansnap-worker.service
 systemctl daemon-reload
+systemctl enable scansnap-worker.service
+systemctl restart scansnap-worker.service
 systemctl enable inetd.service
 systemctl enable scanbd.service scansnap-web.service
 systemctl stop scansnap-web.service >/dev/null 2>&1 || true

@@ -67,11 +67,13 @@ if [ "$SCAN_USER_EXISTED" = unknown ]; then
 fi
 
 systemctl disable --now scansnap-web.service >/dev/null 2>&1 || true
+systemctl disable --now scansnap-worker.service >/dev/null 2>&1 || true
 systemctl stop scanbd.service >/dev/null 2>&1 || true
 if [ "$INETD_ENABLED" != unknown ] || [ "$INETD_ACTIVE" != unknown ]; then
   systemctl stop inetd.service >/dev/null 2>&1 || true
 fi
 rm -f /etc/systemd/system/scansnap-web.service
+rm -f /etc/systemd/system/scansnap-worker.service
 systemctl daemon-reload
 
 restore_config() {
@@ -105,6 +107,7 @@ udevadm trigger --subsystem-match=usb --attr-match=idVendor=04c5 --attr-match=id
 
 rm -rf /opt/scansnap
 rm -rf /var/tmp/scansnap-pi-scan.*
+rm -rf /var/lib/scansnap/queue
 rm -f /etc/scansnap/config.env /etc/scansnap/web.env
 rmdir /etc/scansnap 2>/dev/null || true
 if [ "$SCAN_USER_EXISTED" = no ]; then

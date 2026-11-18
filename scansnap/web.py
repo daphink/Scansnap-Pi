@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 import requests
+import scan_queue
 
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
 VERSION_FILE = ROOT / "VERSION"
@@ -201,7 +202,7 @@ def scanner_status(force: bool = False) -> dict:
                 "available": True,
                 "busy": True,
                 "devices": devices,
-                "message": "Scan und Verarbeitung laufen; Scanner ist belegt.",
+                "message": "Papiereinzug läuft; Scanner ist belegt.",
             }
             _scanner_cache = (now, state)
         return dict(state)
@@ -299,7 +300,24 @@ def nextcloud_folders(values: dict[str, str], folder: str) -> list[dict[str, str
 
 def job_snapshot() -> dict:
     with _job_lock:
-        return dict(_job)
+        result = dict(_job)
+    if result.get("queue_id"):
+        queued = next((job for job in scan_queue.jobs() if job["id"] == result["queue_id"]), None)
+        if queued:
+            state = queued["state"]
+            result.update(state="queued" if state in {"queued", "processing"} else state,
+                          phase=state, message=queued["message"])
+            if queued.get("finished_at"):
+                result["finished_at"] = datetime.fromtimestamp(queued["finished_at"], timezone.utc).isoformat()
+    return result
+
+
+def queue_snapshot() -> list[dict]:
+    entries = scan_queue.jobs()
+    finished = [job for job in entries if job["state"] in {"done", "error"}][-100:]
+    visible = [job for job in entries if job["state"] in {"queued", "processing"}] + finished
+    return [{key: value for key, value in job.items() if key != "output"}
+            for job in sorted(visible, key=lambda job: job["created_at"])]
 
 
 def read_scan_log(limit: int = 120) -> list[dict[str, str]]:
@@ -416,6 +434,12 @@ def run_scan(job_id: str, kind: str) -> None:
             state = "done" if return_code == 0 else "error"
             result_line = next((line for line in reversed(output) if line.startswith(("Hochgeladen:", "Testscan erstellt:"))), "")
             message = result_line or ("Testscan abgeschlossen." if kind == "test" else "Scan abgeschlossen.")
+            queue_line = next((line for line in output if line.startswith("Auftrag eingereiht: ")), "")
+            if return_code == 0 and queue_line:
+                state, message = "queued", "Einzug abgeschlossen; Dokument in der Warteschlange."
+                with _job_lock:
+                    if _job["id"] == job_id:
+                        _job["queue_id"] = queue_line.partition(": ")[2]
             if return_code and not output_text:
                 message = f"Scan fehlgeschlagen (Exit {return_code})."
             elif return_code:
@@ -424,16 +448,17 @@ def run_scan(job_id: str, kind: str) -> None:
         state, message = "error", f"Scan-Skript konnte nicht gestartet werden: {exc}"
     with _job_lock:
         if _job["id"] == job_id and _job["state"] != "cancelled":
-            _job.update({"state": state, "phase": "complete" if state == "done" else "error", "finished_at": datetime.now(timezone.utc).isoformat(), "message": message})
+            _job.update({"state": state, "phase": "queued" if state == "queued" else "complete" if state == "done" else "error", "finished_at": None if state == "queued" else datetime.now(timezone.utc).isoformat(), "message": message})
 
 
 def start_scan(kind: str) -> dict:
     with _job_lock:
-        if _job["state"] == "running":
+        if _job["state"] == "running" or scan_lock_busy():
             raise RuntimeError("Ein Scan läuft bereits.")
         job_id = secrets.token_hex(8)
         _job.update({
             "id": job_id,
+            "queue_id": None,
             "state": "running",
             "kind": kind,
             "phase": "starting",
@@ -549,6 +574,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scanner": scanner_status(),
                 "scanbd": service or "unknown",
                 "job": job_snapshot(),
+                "queue": queue_snapshot(),
             })
         elif path == "/api/log":
             self.send_json(200, {"entries": read_scan_log()})
@@ -637,6 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                             "id": secrets.token_hex(8),
                             "state": "cancelled",
                             "kind": "button",
+                            "queue_id": None,
                             "phase": "cancelled",
                             "started_at": now,
                             "finished_at": now,

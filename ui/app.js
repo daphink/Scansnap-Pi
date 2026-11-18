@@ -30,6 +30,8 @@ const scanPhaseLabels = {
   starting: "Vorbereitung",
   scan: "Einzug",
   processing: "OCR",
+  queued: "Eingereiht",
+  done: "Fertig",
   optimizing: "PDF",
   upload: "Upload",
   complete: "Fertig",
@@ -109,6 +111,7 @@ function ConfigPage() {
   const [scanner, setScanner] = useState({ available: false, devices: [], message: "Wird geprüft …" });
   const [scanbd, setScanbd] = useState("unknown");
   const [job, setJob] = useState({ state: "idle", message: "Noch kein Scan gestartet." });
+  const [queue, setQueue] = useState([]);
   const [scanLog, setScanLog] = useState([]);
   const [scanLogLoading, setScanLogLoading] = useState(false);
   const [scanLogError, setScanLogError] = useState("");
@@ -186,6 +189,7 @@ function ConfigPage() {
     const data = await api("/api/status");
     setScanner(data.scanner);
     setScanbd(data.scanbd);
+    setQueue(data.queue || []);
     if (data.job.state !== "idle") setJob(data.job);
     await loadScanLog();
   }
@@ -352,6 +356,8 @@ function ConfigPage() {
   const duplex = config.scan_source === "ADF Duplex";
   const hardwareScanRunning = scanner.busy && job.state !== "running";
   const running = job.state === "running" || scanner.busy;
+  const pendingCount = queue.filter(entry => entry.state === "queued").length;
+  const processingCount = queue.filter(entry => entry.state === "processing").length;
   const currentStatusMessage = hardwareScanRunning
     ? (scanLog.length ? scanLog[scanLog.length - 1].message : "Scan über die Gerätetaste läuft …")
     : job.message;
@@ -413,15 +419,15 @@ function ConfigPage() {
           <div>
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${scanner.available ? "ScanSnap iX500" : "ScanSnap Pi"}</div>
             <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">ScanSnap Pi</h1>
-            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? "Scan und Verarbeitung laufen" : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "Scannerstatus und Scanprofile verwalten"}</p>
+            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? "Papiereinzug läuft" : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "Scannerstatus und Scanprofile verwalten"}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}<button type="button" onClick=${logout} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white">${React.createElement(Icon, { name: "logout" })}Abmelden</button></div>
         </header>
 
         <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
-          ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "In Verarbeitung" : scanner.available ? "Verbunden" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
+          ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "Papiereinzug" : scanner.available ? "Bereit" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
           ${React.createElement(Status, { label: "Scanner-Taste", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
-          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "In Verarbeitung · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : job.state === "cancelled" ? "Abgebrochen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
+          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "Einzug · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.state === "queued" ? scanPhaseLabels[job.phase] : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : job.state === "cancelled" ? "Abgebrochen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
         </section>
 
         <section id="scan" className="mb-9 scroll-mt-6">
@@ -441,6 +447,18 @@ function ConfigPage() {
               ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">Test-PDF öffnen</a>`}
             </div>
             <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${currentStatusMessage}</div>
+          </div>
+          <div className="mt-6 min-w-0">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="m-0 text-sm font-semibold text-zinc-200">Warteschlange</h3>
+              <span className="text-xs text-zinc-500" role="status">${pendingCount} wartend · ${processingCount} in Verarbeitung</span>
+            </div>
+            ${queue.length ? html`<ul className="m-0 list-none divide-y divide-white/[0.07] p-0">
+              ${[...queue].reverse().map(entry => html`<li key=${entry.id} className="flex min-w-0 flex-wrap items-start justify-between gap-2 py-3 text-sm">
+                <div className="min-w-0 flex-1"><span className="font-medium text-zinc-200">${entry.kind === "test" ? "Testscan" : "Dokument"} · ${new Date(entry.created_at / 1000000).toLocaleString("de-DE")}</span><p className="mb-0 mt-1 break-words text-xs text-zinc-500">${entry.message}</p></div>
+                <span className=${`shrink-0 text-xs ${entry.state === "error" ? "text-rose-300" : entry.state === "done" ? "text-emerald-300" : "text-amber-200"}`}>${entry.state === "queued" ? "Wartend" : entry.state === "processing" ? "OCR / Upload" : entry.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen"}</span>
+              </li>`)}
+            </ul>` : html`<p className="m-0 text-sm text-zinc-500">Keine Aufträge</p>`}
           </div>
         </section>
 

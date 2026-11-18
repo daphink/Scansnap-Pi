@@ -1,6 +1,7 @@
 #!/bin/bash
 # Wird von scanbd beim Druck auf den Scanner-Button aufgerufen.
 set -euo pipefail
+umask 0007
 set -a
 source /etc/scansnap/config.env
 set +a
@@ -79,8 +80,9 @@ AUTO_PAPER_ARGS=()
 if [ "${SCAN_AUTO_PAPER:-1}" = "1" ]; then
   AUTO_PAPER_ARGS=(--swcrop --ald)
 fi
-DIR="$(mktemp -d /var/tmp/scansnap-pi-scan.XXXXXX)"
-trap 'rm -rf "$DIR"' EXIT
+DIR="$(mktemp -d /var/lib/scansnap/queue/scansnap-pi-scan.XXXXXX)"
+chmod 2770 "$DIR"
+trap 'if [ -z "$(find "$DIR" -name "*.pnm" -print -quit)" ] && [ ! -f "$DIR/job.json" ]; then rm -rf "$DIR"; fi' EXIT
 
 scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "$DEVICE_MODE" "${PROFILE_ARGS[@]}" "${AUTO_PAPER_ARGS[@]}" \
   --resolution "${SCAN_RESOLUTION:-300}" --page-width "${SCAN_PAGE_WIDTH:-210}" \
@@ -88,7 +90,7 @@ scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "$DEV
   || [ -n "$(ls -A "$DIR")" ]  # Fehler am Papierende ignorieren
 
 if [ "$ACTION" = "--test" ]; then
-  /opt/scansnap/venv/bin/python /opt/scansnap/process.py "$DIR" --no-upload --output "$TEST_PDF"
+  /opt/scansnap/venv/bin/python /opt/scansnap/scan_queue.py enqueue "$DIR" --kind test --output "$TEST_PDF"
 else
-  /opt/scansnap/venv/bin/python /opt/scansnap/process.py "$DIR"
+  /opt/scansnap/venv/bin/python /opt/scansnap/scan_queue.py enqueue "$DIR"
 fi
