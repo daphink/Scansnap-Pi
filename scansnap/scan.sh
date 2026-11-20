@@ -8,19 +8,19 @@ set +a
 
 ACTION="${1:-upload}"
 if [ "$ACTION" != "upload" ] && [ "$ACTION" != "--test" ]; then
-  echo "Verwendung: $0 [--test]" >&2
+  echo "Usage: $0 [--test]" >&2
   exit 2
 fi
 
 exec 9>/var/lib/scansnap/scan.lock
-flock -n 9 || { echo "Scanner ist bereits in Benutzung." >&2; exit 75; }
+flock -n 9 || { echo "The scanner is already in use." >&2; exit 75; }
 
 SCAN_PID_FILE="/var/lib/scansnap/scan.pid"
 PROC_STAT="$(<"/proc/$$/stat")"
 PROC_STAT="${PROC_STAT##*) }"
 read -r -a PROC_FIELDS <<< "$PROC_STAT"
 if [ "${#PROC_FIELDS[@]}" -le 19 ] || ! [[ "${PROC_FIELDS[19]}" =~ ^[0-9]+$ ]]; then
-  echo "Scanprozess konnte nicht registriert werden." >&2
+  echo "Could not register the scan process." >&2
   exit 1
 fi
 PID_TMP="$(mktemp /var/lib/scansnap/scan.pid.XXXXXX)"
@@ -52,7 +52,7 @@ with open(sys.argv[1], "a", encoding="utf-8", buffering=1) as log:
         sys.stdout.write(line + "\n")
         sys.stdout.flush()
 ' "$LOG_FILE") 2>&1
-printf 'Auftrag gestartet: Aktion=%s, Quelle=%s, Profil=%s, Auflösung=%s dpi\n' \
+printf 'Job started: action=%s, source=%s, profile=%s, resolution=%s dpi\n' \
   "$ACTION" "${SCAN_SOURCE:-ADF Duplex}" "${SCAN_MODE:-Color}" "${SCAN_RESOLUTION:-300}"
 
 DEVICE="${SCANBD_DEVICE:-}"
@@ -84,7 +84,7 @@ DIR="$(mktemp -d /var/lib/scansnap/queue/scansnap-pi-scan.XXXXXX)"
 chmod 2770 "$DIR"
 trap 'if [ -z "$(find "$DIR" -name "*.pnm" -print -quit)" ] && [ ! -f "$DIR/job.json" ]; then rm -rf "$DIR"; fi' EXIT
 
-scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "$DEVICE_MODE" "${PROFILE_ARGS[@]}" "${AUTO_PAPER_ARGS[@]}" \
+LC_ALL=C.UTF-8 LANGUAGE=C scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "$DEVICE_MODE" "${PROFILE_ARGS[@]}" "${AUTO_PAPER_ARGS[@]}" \
   --resolution "${SCAN_RESOLUTION:-300}" --page-width "${SCAN_PAGE_WIDTH:-210}" \
   --page-height "${SCAN_PAGE_HEIGHT:-297}" --batch="$DIR/p%04d.pnm" --format=pnm \
   || [ -n "$(ls -A "$DIR")" ]  # Fehler am Papierende ignorieren

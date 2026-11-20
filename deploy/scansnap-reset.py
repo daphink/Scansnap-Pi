@@ -99,32 +99,32 @@ def wait_for_lock(lock_fd: int, timeout: float) -> bool:
 
 def main() -> int:
     if len(sys.argv) != 1:
-        print("Dieser Befehl akzeptiert keine Argumente.", file=sys.stderr)
+        print("This command does not accept arguments.", file=sys.stderr)
         return 2
     try:
         lock_fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CLOEXEC)
     except OSError:
-        print("Scanner-Lock kann nicht geöffnet werden.", file=sys.stderr)
+        print("Could not open the scanner lock.", file=sys.stderr)
         return 1
 
     try:
         if acquire_lock_if_free(lock_fd):
             PID_FILE.unlink(missing_ok=True)
-            print("Es läuft kein Scan.", file=sys.stderr)
+            print("No scan is running.", file=sys.stderr)
             return 1
         try:
             pid_text, start_text = PID_FILE.read_text(encoding="ascii").split()
             pid, start_time = int(pid_text), int(start_text)
         except (OSError, ValueError):
-            print("Aktiver Scan ist nicht sicher identifizierbar; nichts beendet.", file=sys.stderr)
+            print("Could not safely identify the active scan. No process was stopped.", file=sys.stderr)
             return 1
         try:
             lock_stat = LOCK_FILE.stat()
         except OSError:
-            print("Scanner-Lock kann nicht geprüft werden; nichts beendet.", file=sys.stderr)
+            print("Could not check the scanner lock. No process was stopped.", file=sys.stderr)
             return 1
         if pid <= 1 or not (is_scan_leader(pid, start_time) or group_holds_lock(pid, lock_stat)):
-            print("Scanprozess konnte nicht sicher verifiziert werden; nichts beendet.", file=sys.stderr)
+            print("Could not verify the scan process. No process was stopped.", file=sys.stderr)
             return 1
 
         try:
@@ -133,7 +133,7 @@ def main() -> int:
             pass
         if wait_for_lock(lock_fd, 5):
             PID_FILE.unlink(missing_ok=True)
-            print("Scan wurde beendet.")
+            print("Scan stopped.")
             return 0
 
         if scan_group_exists(pid):
@@ -143,9 +143,9 @@ def main() -> int:
                 pass
         if wait_for_lock(lock_fd, 5):
             PID_FILE.unlink(missing_ok=True)
-            print("Hängender Scanprozess wurde beendet.")
+            print("Unresponsive scan process stopped.")
             return 0
-        print("Scanprozess beendet, aber Scanner-Lock ist weiterhin belegt.", file=sys.stderr)
+        print("Scan process stopped. The scanner lock is still held.", file=sys.stderr)
         return 1
     finally:
         os.close(lock_fd)

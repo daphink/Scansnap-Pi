@@ -4,6 +4,32 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 STATE_DIR=/var/lib/scansnap-install
+case "${1:-}" in
+  ""|--update|--check) ;;
+  *) echo "Verwendung: sudo bash deploy/install.sh [--update|--check]" >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ] || [ "$EUID" -ne 0 ]; then
+  echo "Verwendung: sudo bash deploy/install.sh [--update|--check]" >&2
+  exit 2
+fi
+
+SCAN_LOCK=/var/lib/scansnap/scan.lock
+if [ -n "${1:-}" ]; then
+  if [ ! -f "$STATE_DIR/initialized" ] || [ ! -f "$SCAN_LOCK" ]; then
+    echo "Keine vollständige ScanSnap-Installation gefunden. Zuerst deploy/install.sh auf dem Pi ausführen." >&2
+    exit 1
+  fi
+fi
+if [ -f "$SCAN_LOCK" ]; then
+  exec 9<"$SCAN_LOCK"
+  flock -n 9 || { echo "Einzug oder Update läuft. Bitte später erneut starten." >&2; exit 75; }
+  runuser -u scansnap -- /usr/bin/python3 -I - check-idle < scansnap/scan_queue.py
+fi
+if [ "${1:-}" = --check ]; then
+  echo "Update möglich. Scanner und Warteschlange sind frei."
+  exit 0
+fi
+
 PACKAGES=(sane-utils scanbd openbsd-inetd ocrmypdf tesseract-ocr-deu tesseract-ocr-eng poppler-utils python3-venv python3-pip)
 install -d -o root -g root -m 700 "$STATE_DIR"
 
@@ -38,8 +64,16 @@ if [ ! -f "$STATE_DIR/packages-recorded" ]; then
   touch "$STATE_DIR/packages-recorded"
 fi
 
-apt-get update
-apt-get install -y "${PACKAGES[@]}" util-linux
+missing_packages=()
+for package in "${PACKAGES[@]}" util-linux; do
+  if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+    missing_packages+=("$package")
+  fi
+done
+if [ "${#missing_packages[@]}" -gt 0 ]; then
+  apt-get update
+  apt-get install -y "${missing_packages[@]}"
+fi
 
 if [ ! -f "$STATE_DIR/scanner-group-recorded" ]; then
   if getent group scanner >/dev/null; then echo yes > "$STATE_DIR/scanner-group-existed"; else echo no > "$STATE_DIR/scanner-group-existed"; fi
@@ -85,7 +119,8 @@ install -d -o root -g root -m 755 /usr/local/sbin /etc/sudoers.d
 install -o root -g root -m 755 deploy/scansnap-reset.py /usr/local/sbin/scansnap-reset
 install -o root -g root -m 440 deploy/scansnap-reset.sudoers /etc/sudoers.d/scansnap-reset
 visudo -cf /etc/sudoers.d/scansnap-reset
-install -d -m 755 /opt/scansnap/ui
+install -d -m 755 /opt/scansnap/ui /opt/scansnap/ui/locales
+install -m 644 ui/locales/*.json /opt/scansnap/ui/locales/
 install -m 644 ui/index.html /opt/scansnap/ui/index.html
 install -m 644 ui/app.js /opt/scansnap/ui/app.js
 install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg
@@ -193,8 +228,10 @@ if ! pgrep -x scanbd >/dev/null; then
 fi
 systemctl start inetd.service
 systemctl start scansnap-web.service
-WEB_PASSWORD="$(sed -n 's/^SCANSNAP_WEB_PASSWORD=//p' /etc/scansnap/web.env)"
+for service in scansnap-web scansnap-worker scanbd inetd; do
+  systemctl is-active --quiet "$service" || { echo "Dienst $service ist nicht aktiv." >&2; exit 1; }
+done
 WEB_HOST="$(hostname -I | awk '{print $1}')"
 echo "Fertig. Weboberfläche: https://${WEB_HOST:-$(hostname).local}:8080"
 echo "Das selbstsignierte HTTPS-Zertifikat kann beim ersten Aufruf eine Browserwarnung anzeigen."
-echo "Web-Passwort: ${WEB_PASSWORD} (erneut anzeigen: sudo cat /etc/scansnap/web.env)"
+echo "Das Web-Passwort lässt sich auf dem Pi mit sudo cat /etc/scansnap/web.env anzeigen."

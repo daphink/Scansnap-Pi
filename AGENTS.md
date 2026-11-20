@@ -4,6 +4,7 @@
 ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. A button or the authenticated web UI starts the same scan pipeline: `scanbd` -> `scansnap/scan.sh` -> OCR/PDF processing -> optional Nextcloud WebDAV upload.
 
 ## Pi access
+- For updates from this checkout, use `bash deploy/update.sh`. Use `bash deploy/update.sh --check` to verify readiness. The updater transfers the working copies of Git-tracked runtime files, checks the queue, and holds the scan lock on the Pi.
 - From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
 - The web UI is at `https://scansnap-pi:8080/`; installed application files are under `/opt/scansnap`.
 - Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
@@ -21,6 +22,13 @@ ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. 
 - `scansnap/web.py` owns the authenticated API and serves `/opt/scansnap/ui/index.html` plus `/app.js`. Keep its Content-Security-Policy aligned with CDN/import-map changes.
 - `ui/app.js` is the React/HTM application, loaded from the Tailwind CDN and ESM CDN. Keep the UI's single Geist font family and test saved settings/API flows when changing it.
 - OCR text is sent to an LLM only when explicitly configured with `LLM_URL`; preserve that opt-in behavior.
+
+## Web UI languages
+- Keep German, English and Polish UI and API text in `ui/locales/de.json`, `en.json` and `pl.json`. Give each message a stable key and use the same named placeholders in every catalog. Include tooltips, accessibility labels, errors and the no-JavaScript message.
+- Use `t(key, values)` in `ui/app.js` and `Message(key, **values)` in `scansnap/web.py`. Resolve shared job and scanner messages when serving the request. Keep raw diagnostic output, configuration values, folder names and OCR language codes intact.
+- Write new scan and service diagnostics in English. When changing scan subprocess output, check the event prefixes used by `scan_progress` and `run_scan` in `scansnap/web.py`.
+- Select the display language from the browser's ordered `Accept-Language` preferences, including regional variants. Use English as the fallback. Use the selected locale for date/time display and sorting.
+- To add a language, copy a complete catalog, register its base language code in `LANGUAGES` in `scansnap/web.py`, and include the new file in Git so the updater packages it. Run `python3 -m unittest discover -s tests -v` to check catalog parity, negotiation and localized API responses.
 
 ## Scan safety
 - Button scans and web scans share `/opt/scansnap/scan.sh` and its `flock` lock. Keep test scans on the no-upload path.

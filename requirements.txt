@@ -1,3 +1,4 @@
 img2pdf
 Pillow
 requests
+tornado>=6.5,<7

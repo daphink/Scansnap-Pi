@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="{{ language }}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -68,7 +68,8 @@
     </div>
   </header>
   <div id="app" class="min-h-[calc(100vh-68px)]"></div>
-  <noscript><p class="p-8 text-center text-sm text-zinc-300">JavaScript muss aktiviert sein, um ScanSnap Pi zu verwenden.</p></noscript>
+  <noscript><p class="p-8 text-center text-sm text-zinc-300">{{ noscript }}</p></noscript>
+  <script type="application/json" id="translations">{% raw translations %}</script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

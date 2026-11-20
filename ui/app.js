@@ -4,6 +4,17 @@ import htm from "htm";
 
 const html = htm.bind(React.createElement);
 
+const language = document.documentElement.lang;
+const locale = navigator.languages?.find(tag => tag.toLowerCase().split("-")[0] === language) || language;
+const messages = JSON.parse(document.getElementById("translations").textContent);
+
+function t(key, values = {}) {
+  return messages[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+}
+
+const logDate = new Intl.DateTimeFormat(locale, { timeZone: "UTC" });
+const logTime = new Intl.DateTimeFormat(locale, { timeZone: "UTC", timeStyle: "medium" });
+
 const defaults = {
   scan_source: "ADF Duplex",
   scan_mode: "Color",
@@ -20,39 +31,39 @@ const defaults = {
 };
 
 const scanProfiles = [
-  ["Auto", "Automatik"],
-  ["Lineart", "Schwarzweiß"],
-  ["Gray", "Graustufen"],
-  ["Color", "Farbe"],
+  ["Auto", t("profile.auto")],
+  ["Lineart", t("profile.lineart")],
+  ["Gray", t("profile.gray")],
+  ["Color", t("profile.color")],
 ];
 const profileLabels = Object.fromEntries(scanProfiles);
 const scanPhaseLabels = {
-  starting: "Vorbereitung",
-  scan: "Einzug",
-  processing: "OCR",
-  queued: "Eingereiht",
-  done: "Fertig",
-  optimizing: "PDF",
-  upload: "Upload",
-  complete: "Fertig",
-  cancelled: "Abgebrochen",
-  error: "Fehler",
+  starting: t("phase.starting"),
+  scan: t("phase.scan"),
+  processing: t("phase.processing"),
+  queued: t("phase.queued"),
+  done: t("phase.done"),
+  optimizing: t("phase.optimizing"),
+  upload: t("phase.upload"),
+  complete: t("phase.done"),
+  cancelled: t("phase.cancelled"),
+  error: t("phase.error"),
 };
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers: { "Content-Type": "application/json", "Accept-Language": language, ...options.headers },
   });
   const data = response.headers.get("content-type")?.includes("application/json")
     ? await response.json()
     : {};
   if (response.status === 401 && path !== "/api/login") {
     window.dispatchEvent(new Event("scansnap-logout"));
-    throw new Error("Sitzung abgelaufen. Bitte erneut anmelden.");
+    throw new Error(t("session.expired"));
   }
-  if (!response.ok) throw new Error(data.error || data.message || `Anfrage fehlgeschlagen (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || data.message || t("request.failed", { status: response.status }));
   return data;
 }
 
@@ -86,9 +97,9 @@ function Toggle({ checked, onChange, label, detail }) {
 }
 
 function ThemeSwitcher({ mode, onChange }) {
-  const choices = [["system", "System"], ["light", "Hell"], ["dark", "Dunkel"]];
+  const choices = [["system", t("theme.system")], ["light", t("theme.light")], ["dark", t("theme.dark")]];
   return html`
-    <div role="group" aria-label="Farbschema" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/10 bg-zinc-950/50 p-1">
+    <div role="group" aria-label=${t("theme.label")} className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/10 bg-zinc-950/50 p-1">
       ${choices.map(([value, label]) => html`<button key=${value} type="button" aria-pressed=${mode === value} onClick=${() => onChange(value)} className=${`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${mode === value ? "bg-white/10 text-zinc-100 shadow-sm" : "text-zinc-500 hover:bg-white/5 hover:text-zinc-200"}`}>${label}</button>`)}
     </div>
   `;
@@ -108,9 +119,9 @@ function ConfigPage() {
   const [folderEntries, setFolderEntries] = useState([]);
   const [folderLoading, setFolderLoading] = useState(false);
   const [folderError, setFolderError] = useState("");
-  const [scanner, setScanner] = useState({ available: false, devices: [], message: "Wird geprüft …" });
+  const [scanner, setScanner] = useState({ available: false, devices: [], message: t("scanner.checking") });
   const [scanbd, setScanbd] = useState("unknown");
-  const [job, setJob] = useState({ state: "idle", message: "Noch kein Scan gestartet." });
+  const [job, setJob] = useState({ state: "idle", message: t("job.idle") });
   const [queue, setQueue] = useState([]);
   const [scanLog, setScanLog] = useState([]);
   const [scanLogLoading, setScanLogLoading] = useState(false);
@@ -252,16 +263,16 @@ function ConfigPage() {
     const result = await api("/api/config", { method: "PUT", body: JSON.stringify(payload) });
     setNextcloudPassword("");
     setPasswordConfigured(result.config.nextcloud_password_set);
-    setMessage("Auf dem Pi gespeichert.");
+    setMessage(t("settings.savedOnPi"));
     setMessageError(false);
-    if (!quiet) notify("Einstellungen gespeichert.");
+    if (!quiet) notify(t("settings.saved"));
   }
 
   async function checkScanner() {
     setBusy(true);
     try {
       const result = await api("/api/test/scanner", { method: "POST", body: "{}" });
-      notify(result.message || "Scanner gefunden.");
+      notify(result.busy ? result.message : t("scanner.found"));
       await refreshStatus();
     } catch (error) {
       notify(error.message, true);
@@ -315,7 +326,7 @@ function ConfigPage() {
 
   async function startScan(testOnly) {
     setBusy(true);
-    setJob(current => ({ ...current, message: "Einstellungen werden gespeichert …" }));
+    setJob(current => ({ ...current, message: t("settings.saving") }));
     try {
       await saveConfig(true);
       const result = await api(testOnly ? "/api/scan/test" : "/api/scan", { method: "POST", body: "{}" });
@@ -330,7 +341,7 @@ function ConfigPage() {
   }
 
   async function cancelScan() {
-    if (!window.confirm("Scan sofort abbrechen? Der Einzug stoppt. Entferne danach eventuell verbliebene Blätter aus dem Scanner.")) return;
+    if (!window.confirm(t("scan.confirmCancel"))) return;
     setBusy(true);
     try {
       const result = await api("/api/scan/cancel", { method: "POST", body: "{}" });
@@ -356,20 +367,20 @@ function ConfigPage() {
   const duplex = config.scan_source === "ADF Duplex";
   const hardwareScanRunning = scanner.busy && job.state !== "running";
   const running = job.state === "running" || scanner.busy;
-  let lastScanStatus = "Noch keine Scans";
+  let lastScanStatus = t("scan.none");
   if (running) {
-    lastScanStatus = hardwareScanRunning ? "Einzug · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft");
+    lastScanStatus = hardwareScanRunning ? t("scan.buttonFeed") : (scanPhaseLabels[job.phase] || t("scan.running"));
   } else if (job.state === "queued") {
     lastScanStatus = scanPhaseLabels[job.phase];
   } else if (job.state === "expired") {
-    lastScanStatus = "Verlauf bereinigt";
+    lastScanStatus = t("scan.expired");
   } else if (job.finished_at) {
-    lastScanStatus = { done: "Abgeschlossen", cancelled: "Abgebrochen" }[job.state] || "Fehlgeschlagen";
+    lastScanStatus = { done: t("scan.completed"), cancelled: t("phase.cancelled") }[job.state] || t("scan.failed");
   }
   const pendingCount = queue.filter(entry => entry.state === "queued").length;
   const processingCount = queue.filter(entry => entry.state === "processing").length;
   const currentStatusMessage = hardwareScanRunning
-    ? (scanLog.length ? scanLog[scanLog.length - 1].message : "Scan über die Gerätetaste läuft …")
+    ? (scanLog.length ? scanLog[scanLog.length - 1].message : t("scan.buttonRunning"))
     : job.message;
   const sortedScanLog = scanLog
     .map((entry, index) => ({ entry, index }))
@@ -388,26 +399,26 @@ function ConfigPage() {
           : scanLogSort.key === "message"
             ? right.entry.message
             : right.entry.timestamp;
-      const comparison = leftValue.localeCompare(rightValue, "de", { numeric: true, sensitivity: "base" });
+      const comparison = leftValue.localeCompare(rightValue, locale, { numeric: true, sensitivity: "base" });
       if (comparison) return comparison * (scanLogSort.direction === "asc" ? 1 : -1);
       return right.index - left.index;
     })
     .map(item => item.entry);
 
-  if (!ready) return html`<div className="grid min-h-screen place-items-center text-sm text-zinc-500">Lade Scannerstatus …</div>`;
+  if (!ready) return html`<div className="grid min-h-screen place-items-center text-sm text-zinc-500">${t("scanner.loading")}</div>`;
   if (!authenticated) return html`
     <main className="grid min-h-[calc(100vh-72px)] place-items-center px-4 py-10">
       <form onSubmit=${login} className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900/70 p-8 shadow-2xl shadow-black/30 backdrop-blur-2xl sm:p-10">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3"><img src="/favicon.svg" alt="" className="h-11 w-11 shrink-0" /><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">Dokumente digitalisieren</span></span></div>
+          <div className="flex min-w-0 items-center gap-3"><img src="/favicon.svg" alt="" className="h-11 w-11 shrink-0" /><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">${t("login.tagline")}</span></span></div>
           ${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}
         </div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">Anmeldung</div>
-        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">Dokumente scannen</h1>
-        <p className="mb-7 text-sm leading-6 text-zinc-400">Melde dich mit deinem Web-Passwort an, um Scans und Einstellungen zu verwalten.</p>
-        <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="loginPassword">Web-Passwort</label>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${t("login.heading")}</div>
+        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">${t("login.title")}</h1>
+        <p className="mb-7 text-sm leading-6 text-zinc-400">${t("login.intro")}</p>
+        <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="loginPassword">${t("login.password")}</label>
         <input id="loginPassword" type="password" autoComplete="current-password" required value=${loginPassword} onChange=${event => setLoginPassword(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-zinc-950/70 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
-        <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">Anmelden</button>
+        <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">${t("login.submit")}</button>
         ${loginError && html`<p className="mt-4 text-sm text-rose-300" role="alert">${loginError}</p>`}
       </form>
     </main>
@@ -416,11 +427,11 @@ function ConfigPage() {
   return html`
     <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-10 lg:px-8 lg:py-10">
       <aside className="min-w-0">
-        <nav className="flex gap-1 overflow-x-auto lg:sticky lg:top-24 lg:grid lg:overflow-visible" aria-label="Hauptnavigation">
-          <a className="rounded-lg border border-emerald-300/15 bg-emerald-400/10 px-3 py-2 text-sm font-medium text-emerald-200" href="#overview">Übersicht</a>
-          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#scan">Scannen</a>
-          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#settings">Einstellungen</a>
-          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#log">Protokoll</a>
+        <nav className="flex gap-1 overflow-x-auto lg:sticky lg:top-24 lg:grid lg:overflow-visible" aria-label=${t("nav.main")}>
+          <a className="rounded-lg border border-emerald-300/15 bg-emerald-400/10 px-3 py-2 text-sm font-medium text-emerald-200" href="#overview">${t("nav.overview")}</a>
+          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#scan">${t("nav.scan")}</a>
+          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#settings">${t("nav.settings")}</a>
+          <a className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100" href="#log">${t("nav.log")}</a>
         </nav>
       </aside>
 
@@ -429,95 +440,95 @@ function ConfigPage() {
           <div>
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${scanner.available ? "ScanSnap iX500" : "ScanSnap Pi"}</div>
             <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">ScanSnap Pi</h1>
-            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? "Papiereinzug läuft" : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : "Scannerstatus und Scanprofile verwalten"}</p>
+            <p className="m-0 text-sm text-zinc-400">${scanner.busy ? t("scanner.feeding") : scanner.available ? scanner.devices[0]?.replace(/^device `/, "").replace(/'.*$/, "") : t("scanner.manage")}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}<button type="button" onClick=${logout} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white">${React.createElement(Icon, { name: "logout" })}Abmelden</button></div>
+          <div className="flex flex-wrap items-center gap-2">${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}<button type="button" onClick=${logout} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white">${React.createElement(Icon, { name: "logout" })}${t("login.logout")}</button></div>
         </header>
 
         <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
-          ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "Papiereinzug" : scanner.available ? "Bereit" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
-          ${React.createElement(Status, { label: "Scanner-Taste", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
-          ${React.createElement(Status, { label: "Letzter Scan", value: lastScanStatus, detail: currentStatusMessage })}
+          ${React.createElement(Status, { label: t("scanner.label"), value: scanner.busy ? t("scanner.feed") : scanner.available ? t("scanner.ready") : t("scanner.missing"), ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
+          ${React.createElement(Status, { label: t("scanner.button"), value: scanbd === "active" ? t("scanner.active") : t("scanner.inactive", { state: scanbd }), ok: scanbd === "active" })}
+          ${React.createElement(Status, { label: t("scan.last"), value: lastScanStatus, detail: currentStatusMessage })}
         </section>
 
         <section id="scan" className="mb-9 scroll-mt-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="mb-1 text-lg font-semibold text-white">Scannen</h2><p className="m-0 text-sm text-zinc-500">Testscans bleiben auf dem Pi. Fertige Dokumente werden in Nextcloud gespeichert.</p></div>
-            <button type="button" disabled=${busy} onClick=${checkScanner} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}Verbindung prüfen</button>
+            <div><h2 className="mb-1 text-lg font-semibold text-white">${t("nav.scan")}</h2><p className="m-0 text-sm text-zinc-500">${t("scan.intro")}</p></div>
+            <button type="button" disabled=${busy} onClick=${checkScanner} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}${t("scanner.check")}</button>
           </div>
           <div className="rounded-xl border border-emerald-300/15 bg-gradient-to-br from-emerald-950/60 via-zinc-900/80 to-zinc-900/80 p-5 shadow-2xl shadow-black/20 backdrop-blur-xl sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div><div className="flex items-center gap-2 text-base font-semibold text-white">${React.createElement(Icon, { name: "scan", className: "text-emerald-300" })}Scanauftrag</div><p className="mb-0 mt-1 text-sm text-zinc-400">${config.scan_resolution} dpi · ${duplex ? "Duplex" : "Vorderseite"} · ${profileLabels[config.scan_mode] || config.scan_mode}</p></div>
-              <span className=${`rounded-full border px-2.5 py-1 text-xs font-medium ${running ? "border-amber-300/20 bg-amber-300/10 text-amber-200" : "border-white/10 bg-white/[0.04] text-zinc-400"}`}>${running ? (hardwareScanRunning ? "Gerätetaste · Läuft" : (scanPhaseLabels[job.phase] || "Wird vorbereitet")) : "Bereit"}</span>
+              <div><div className="flex items-center gap-2 text-base font-semibold text-white">${React.createElement(Icon, { name: "scan", className: "text-emerald-300" })}${t("scan.job")}</div><p className="mb-0 mt-1 text-sm text-zinc-400">${config.scan_resolution} dpi · ${duplex ? t("scan.duplex") : t("scan.front")} · ${profileLabels[config.scan_mode] || config.scan_mode}</p></div>
+              <span className=${`rounded-full border px-2.5 py-1 text-xs font-medium ${running ? "border-amber-300/20 bg-amber-300/10 text-amber-200" : "border-white/10 bg-white/[0.04] text-zinc-400"}`}>${running ? (hardwareScanRunning ? t("scan.buttonActive") : (scanPhaseLabels[job.phase] || t("scan.preparing"))) : t("scanner.ready")}</span>
             </div>
             <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-              <button type="button" disabled=${busy || running} onClick=${() => startScan(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "file" })}Testscan erstellen</button>
-              <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Scannen und speichern</button>
-              ${running && html`<button type="button" disabled=${busy} onClick=${cancelScan} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-rose-300/30 bg-rose-400/10 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-400/20 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cancel" })}Scan abbrechen</button>`}
-              ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">Test-PDF öffnen</a>`}
+              <button type="button" disabled=${busy || running} onClick=${() => startScan(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "file" })}${t("scan.test")}</button>
+              <button type="button" disabled=${busy || running} onClick=${() => startScan(false)} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}${t("scan.save")}</button>
+              ${running && html`<button type="button" disabled=${busy} onClick=${cancelScan} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-rose-300/30 bg-rose-400/10 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-400/20 disabled:cursor-wait disabled:opacity-50">${React.createElement(Icon, { name: "cancel" })}${t("scan.cancel")}</button>`}
+              ${job.kind === "test" && job.state === "done" && html`<a href="/api/scan/test/latest.pdf" className="inline-flex h-11 items-center justify-center rounded-lg px-3 text-sm font-medium text-emerald-200 hover:bg-emerald-400/10">${t("scan.openTest")}</a>`}
             </div>
             <div className="mt-4 min-h-5 border-t border-white/[0.07] pt-3 text-sm text-zinc-400" role="status" aria-live="polite">${currentStatusMessage}</div>
           </div>
           <div className="mt-6 min-w-0">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="m-0 text-sm font-semibold text-zinc-200">Warteschlange</h3>
-              <span className="text-xs text-zinc-500" role="status">${pendingCount} wartend · ${processingCount} in Verarbeitung</span>
+              <h3 className="m-0 text-sm font-semibold text-zinc-200">${t("queue.title")}</h3>
+              <span className="text-xs text-zinc-500" role="status">${t("queue.counts", { pending: pendingCount, processing: processingCount })}</span>
             </div>
             ${queue.length ? html`<ul className="m-0 list-none divide-y divide-white/[0.07] p-0">
               ${[...queue].reverse().map(entry => html`<li key=${entry.id} className="flex min-w-0 flex-wrap items-start justify-between gap-2 py-3 text-sm">
-                <div className="min-w-0 flex-1"><span className="font-medium text-zinc-200">${entry.kind === "test" ? "Testscan" : "Dokument"} · ${new Date(entry.created_at / 1000000).toLocaleString("de-DE")}</span><p className="mb-0 mt-1 break-words text-xs text-zinc-500">${entry.message}</p></div>
-                <span className=${`shrink-0 text-xs ${entry.state === "error" ? "text-rose-300" : entry.state === "done" ? "text-emerald-300" : "text-amber-200"}`}>${entry.state === "queued" ? "Wartend" : entry.state === "processing" ? "OCR / Upload" : entry.state === "done" ? "Abgeschlossen" : "Fehlgeschlagen"}</span>
+                <div className="min-w-0 flex-1"><span className="font-medium text-zinc-200">${entry.kind === "test" ? t("queue.test") : t("queue.document")} · ${new Date(entry.created_at / 1000000).toLocaleString(locale)}</span><p className="mb-0 mt-1 break-words text-xs text-zinc-500">${entry.message}</p></div>
+                <span className=${`shrink-0 text-xs ${entry.state === "error" ? "text-rose-300" : entry.state === "done" ? "text-emerald-300" : "text-amber-200"}`}>${entry.state === "queued" ? t("queue.waiting") : entry.state === "processing" ? t("queue.processing") : entry.state === "done" ? t("scan.completed") : t("scan.failed")}</span>
               </li>`)}
-            </ul>` : html`<p className="m-0 text-sm text-zinc-500">Keine Aufträge</p>`}
+            </ul>` : html`<p className="m-0 text-sm text-zinc-500">${t("queue.empty")}</p>`}
           </div>
         </section>
 
         <section id="settings" className="scroll-mt-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="mb-1 text-lg font-semibold text-white">Einstellungen</h2><p className="m-0 text-sm text-zinc-500">Scanoptionen und Ablageort</p></div>
-            <button type="button" disabled=${busy} onClick=${checkNextcloud} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}Nextcloud testen</button>
+            <div><h2 className="mb-1 text-lg font-semibold text-white">${t("nav.settings")}</h2><p className="m-0 text-sm text-zinc-500">${t("settings.intro")}</p></div>
+            <button type="button" disabled=${busy} onClick=${checkNextcloud} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "cloud" })}${t("cloud.test")}</button>
           </div>
           <form onSubmit=${async event => { event.preventDefault(); setBusy(true); try { await saveConfig(); } catch (error) { setMessage(error.message); setMessageError(true); } finally { setBusy(false); } }} className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-2xl shadow-black/20 backdrop-blur-xl">
             <div className="grid gap-8 p-5 sm:p-6 lg:grid-cols-2">
               <section className="min-w-0">
-                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="scan" className="text-emerald-300" />Scanprofil</div>
+                <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="scan" className="text-emerald-300" />${t("profile.label")}</div>
                 <div className="mb-4 grid grid-cols-2 gap-3">
-                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: duplex, onChange: event => update("scan_source", event.target.checked ? "ADF Duplex" : "ADF Front"), label: "Duplex-Scan", detail: "Vorder- und Rückseite" })}</div>
-                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: Number(config.blank_stddev) > 0, onChange: event => update("blank_stddev", event.target.checked ? "6" : "0"), label: "Leerseiten entfernen", detail: "Bildinhalt und Texterkennung" })}</div>
+                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: duplex, onChange: event => update("scan_source", event.target.checked ? "ADF Duplex" : "ADF Front"), label: t("profile.duplex"), detail: t("profile.bothSides") })}</div>
+                  <div className="rounded-lg border border-white/10 bg-zinc-950/50 p-3">${React.createElement(Toggle, { checked: Number(config.blank_stddev) > 0, onChange: event => update("blank_stddev", event.target.checked ? "6" : "0"), label: t("profile.removeBlank"), detail: t("profile.blankDetail") })}</div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="col-span-2 min-w-0">
-                    <span className="mb-2 block text-xs font-medium text-zinc-400">Scanprofil</span>
-                    <div role="group" aria-label="Scanprofil" className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-zinc-950/50 p-1 sm:grid-cols-4">
-                      ${scanProfiles.map(([value, label]) => html`<button key=${value} type="button" aria-pressed=${config.scan_mode === value} onClick=${() => update("scan_mode", value)} title=${value === "Auto" ? "Farbe, Graustufen oder Schwarzweiß je Seite" : value === "Color" ? "Weißer Hintergrund mit leichter Glättung" : label} className=${`min-h-9 rounded-md px-2 text-xs font-medium transition ${config.scan_mode === value ? "bg-emerald-300 text-emerald-950 shadow-sm" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>${label}</button>`)}
+                    <span className="mb-2 block text-xs font-medium text-zinc-400">${t("profile.label")}</span>
+                    <div role="group" aria-label=${t("profile.label")} className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-zinc-950/50 p-1 sm:grid-cols-4">
+                      ${scanProfiles.map(([value, label]) => html`<button key=${value} type="button" aria-pressed=${config.scan_mode === value} onClick=${() => update("scan_mode", value)} title=${value === "Auto" ? t("profile.autoHint") : value === "Color" ? t("profile.colorHint") : label} className=${`min-h-9 rounded-md px-2 text-xs font-medium transition ${config.scan_mode === value ? "bg-emerald-300 text-emerald-950 shadow-sm" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>${label}</button>`)}
                     </div>
-                    ${config.scan_mode === "Auto" && html`<p className="mb-0 mt-2 text-xs text-zinc-500">Erkennung pro Seite · unsichere Seiten bleiben Graustufen</p>`}
-                    ${config.scan_mode === "Color" && html`<p className="mb-0 mt-2 text-xs text-zinc-500">Weißer Hintergrund · ${config.scan_smooth_background === "0" ? "Glättung aus" : "Papierglättung aktiv"}</p>`}
-                    ${config.scan_mode === "Color" && React.createElement(Toggle, { checked: config.scan_smooth_background !== "0", onChange: event => update("scan_smooth_background", event.target.checked ? "1" : "0"), label: "Papierstruktur glätten", detail: "Starke Glättung kann feine Details abschwächen" })}
+                    ${config.scan_mode === "Auto" && html`<p className="mb-0 mt-2 text-xs text-zinc-500">${t("profile.autoDetail")}</p>`}
+                    ${config.scan_mode === "Color" && html`<p className="mb-0 mt-2 text-xs text-zinc-500">${t(config.scan_smooth_background === "0" ? "profile.smoothOff" : "profile.smoothOn")}</p>`}
+                    ${config.scan_mode === "Color" && React.createElement(Toggle, { checked: config.scan_smooth_background !== "0", onChange: event => update("scan_smooth_background", event.target.checked ? "1" : "0"), label: t("profile.smooth"), detail: t("profile.smoothDetail") })}
                   </div>
-                  <div className="col-span-2 rounded-lg border border-white/10 bg-zinc-950/30 px-3">${React.createElement(Toggle, { checked: config.scan_auto_paper !== "0", onChange: event => update("scan_auto_paper", event.target.checked ? "1" : "0"), label: "Papiergröße automatisch erkennen", detail: "Bons und Sonderformate zuschneiden; kann etwas länger dauern" })}</div>
-                  ${React.createElement(SelectField, { id: "resolution", label: "Auflösung", value: config.scan_resolution, onChange: value => update("scan_resolution", value), options: [["200", "200 dpi"], ["300", "300 dpi"], ["600", "600 dpi"]] })}
-                  ${React.createElement(SelectField, { id: "ocr", label: "OCR-Sprache", value: config.ocr_lang, onChange: value => update("ocr_lang", value), options: [["deu+eng", "Deutsch + Englisch"], ["deu", "Deutsch"], ["eng", "Englisch"]] })}
-                  ${React.createElement(RangeField, { label: "Leerseiten-Schwelle", value: config.blank_stddev, disabled: Number(config.blank_stddev) === 0, onChange: value => update("blank_stddev", value) })}
-                  ${React.createElement(NumberField, { label: "Papierbreite", suffix: "mm", value: config.scan_page_width, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_width", value) })}
-                  ${React.createElement(NumberField, { label: "Papierhöhe", suffix: "mm", value: config.scan_page_height, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_height", value) })}
+                  <div className="col-span-2 rounded-lg border border-white/10 bg-zinc-950/30 px-3">${React.createElement(Toggle, { checked: config.scan_auto_paper !== "0", onChange: event => update("scan_auto_paper", event.target.checked ? "1" : "0"), label: t("profile.autoSize"), detail: t("profile.autoSizeDetail") })}</div>
+                  ${React.createElement(SelectField, { id: "resolution", label: t("profile.resolution"), value: config.scan_resolution, onChange: value => update("scan_resolution", value), options: [["200", "200 dpi"], ["300", "300 dpi"], ["600", "600 dpi"]] })}
+                  ${React.createElement(SelectField, { id: "ocr", label: t("profile.ocr"), value: config.ocr_lang, onChange: value => update("ocr_lang", value), options: [["deu+eng", t("profile.germanEnglish")], ["deu", t("profile.german")], ["eng", t("profile.english")]] })}
+                  ${React.createElement(RangeField, { label: t("profile.blankThreshold"), value: config.blank_stddev, disabled: Number(config.blank_stddev) === 0, onChange: value => update("blank_stddev", value) })}
+                  ${React.createElement(NumberField, { label: t("profile.width"), suffix: "mm", value: config.scan_page_width, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_width", value) })}
+                  ${React.createElement(NumberField, { label: t("profile.height"), suffix: "mm", value: config.scan_page_height, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_height", value) })}
                 </div>
               </section>
 
               <section className="min-w-0">
                 <div className="mb-5 flex items-center gap-2 border-b border-white/[0.08] pb-3 text-sm font-semibold text-zinc-200"><${Icon} name="cloud" className="text-emerald-300" />Nextcloud</div>
                 <div className="grid gap-4">
-                  ${React.createElement(TextField, { id: "ncUrl", label: "Server-URL", type: "url", placeholder: "https://cloud.example.com", value: config.nextcloud_url, onChange: value => update("nextcloud_url", value) })}
-                  ${React.createElement(TextField, { id: "ncUser", label: "Benutzer", autoComplete: "username", value: config.nextcloud_user, onChange: value => update("nextcloud_user", value) })}
+                  ${React.createElement(TextField, { id: "ncUrl", label: t("cloud.url"), type: "url", placeholder: "https://cloud.example.com", value: config.nextcloud_url, onChange: value => update("nextcloud_url", value) })}
+                  ${React.createElement(TextField, { id: "ncUser", label: t("cloud.user"), autoComplete: "username", value: config.nextcloud_user, onChange: value => update("nextcloud_user", value) })}
                   <div>
-                    <label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor="ncPassword">App-Passwort <span className="ml-1 text-emerald-300">${passwordConfigured ? "gespeichert" : "nicht gesetzt"}</span></label>
-                    <input id="ncPassword" type="password" autoComplete="new-password" placeholder="Nur bei Änderung eingeben" value=${nextcloudPassword} onChange=${event => setNextcloudPassword(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
+                    <label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor="ncPassword">${t("cloud.password")} <span className="ml-1 text-emerald-300">${passwordConfigured ? t("cloud.passwordSaved") : t("cloud.passwordUnset")}</span></label>
+                    <input id="ncPassword" type="password" autoComplete="new-password" placeholder=${t("cloud.passwordHint")} value=${nextcloudPassword} onChange=${event => setNextcloudPassword(event.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
                   </div>
                   <div>
-                    <label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor="ncFolder">Zielordner</label>
+                    <label className="mb-2 block text-xs font-medium text-zinc-400" htmlFor="ncFolder">${t("cloud.folder")}</label>
                     <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-                      <div id="ncFolder" className="flex h-10 min-w-0 flex-1 items-center truncate rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-200" title=${config.nextcloud_folder}>${config.nextcloud_folder || "Kein Zielordner ausgewählt"}</div>
-                      <button type="button" disabled=${busy} onClick=${openFolderPicker} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "folder" })}Ordner auswählen</button>
+                      <div id="ncFolder" className="flex h-10 min-w-0 flex-1 items-center truncate rounded-lg border border-white/10 bg-zinc-950/60 px-3 text-sm text-zinc-200" title=${config.nextcloud_folder}>${config.nextcloud_folder || t("cloud.noFolder")}</div>
+                      <button type="button" disabled=${busy} onClick=${openFolderPicker} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "folder" })}${t("cloud.pickFolder")}</button>
                     </div>
                   </div>
                 </div>
@@ -525,30 +536,31 @@ function ConfigPage() {
             </div>
             <div className="flex flex-col-reverse gap-3 border-t border-white/[0.08] bg-zinc-950/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <span className=${`min-h-5 text-xs ${messageError ? "text-rose-300" : "text-zinc-500"}`} role="status">${message}</span>
-              <button type="submit" disabled=${busy} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "save" })}Einstellungen speichern</button>
+              <button type="submit" disabled=${busy} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "save" })}${t("settings.save")}</button>
             </div>
           </form>
         </section>
 
         <section id="log" className="mt-9 scroll-mt-6">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="mb-1 text-lg font-semibold text-white">Scanprotokoll</h2><p className="m-0 text-sm text-zinc-500">Gerätetaste und Webscans · letzte 120 Zeilen</p></div>
-            <button type="button" disabled=${scanLogLoading} onClick=${refreshScanLog} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}Aktualisieren</button>
+            <div><h2 className="mb-1 text-lg font-semibold text-white">${t("log.title")}</h2><p className="m-0 text-sm text-zinc-500">${t("log.intro")}</p></div>
+            <button type="button" disabled=${scanLogLoading} onClick=${refreshScanLog} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-medium text-zinc-300 transition hover:border-emerald-300/30 hover:bg-emerald-400/5 hover:text-emerald-200 disabled:opacity-50">${React.createElement(Icon, { name: "refresh" })}${t("log.refresh")}</button>
           </div>
           <div className="max-h-96 overflow-auto border-y border-white/[0.08] bg-zinc-950/30">
-            <table className="w-full min-w-[560px] border-collapse text-left text-xs" aria-label="Scanprotokoll">
+            <table className="w-full min-w-[560px] border-collapse text-left text-xs" aria-label=${t("log.title")}>
               <thead className="sticky top-0 bg-zinc-900 text-zinc-400">
                 <tr>
-                  ${[["date", "Datum"], ["time", "Uhrzeit"], ["message", "Ereignis"]].map(([key, label]) => html`<th key=${key} scope="col" aria-sort=${scanLogSort.key === key ? (scanLogSort.direction === "asc" ? "ascending" : "descending") : "none"} className="border-b border-white/10 px-3 py-2 font-semibold"><button type="button" onClick=${() => sortScanLog(key)} className="inline-flex items-center gap-1.5 text-left hover:text-white">${label}<span aria-hidden="true">${scanLogSort.key === key ? (scanLogSort.direction === "asc" ? "↑" : "↓") : "↕"}</span></button></th>`)}
+                  ${[["date", t("log.date")], ["time", t("log.time")], ["message", t("log.event")]].map(([key, label]) => html`<th key=${key} scope="col" aria-sort=${scanLogSort.key === key ? (scanLogSort.direction === "asc" ? "ascending" : "descending") : "none"} className="border-b border-white/10 px-3 py-2 font-semibold"><button type="button" onClick=${() => sortScanLog(key)} className="inline-flex items-center gap-1.5 text-left hover:text-white">${label}<span aria-hidden="true">${scanLogSort.key === key ? (scanLogSort.direction === "asc" ? "↑" : "↓") : "↕"}</span></button></th>`)}
                 </tr>
               </thead>
               <tbody className="font-mono text-zinc-300" aria-live="polite">
                 ${scanLogError && html`<tr><td colSpan="3" className="px-3 py-4 text-rose-300">${scanLogError}</td></tr>`}
                 ${!scanLogError && sortedScanLog.map((entry, index) => {
-                  const [date = "", time = ""] = entry.timestamp.split(" ");
-                  return html`<tr key=${`${entry.timestamp}-${index}`} className="border-b border-white/[0.05] last:border-0 hover:bg-white/[0.03]"><td className="whitespace-nowrap px-3 py-2 text-zinc-500">${date || "—"}</td><td className="whitespace-nowrap px-3 py-2 text-zinc-500">${time || "—"}</td><td className="whitespace-pre-wrap break-words px-3 py-2">${entry.message}</td></tr>`;
+                  const timestamp = new Date(entry.timestamp.replace(" ", "T") + "Z");
+                  const hasTimestamp = Number.isFinite(timestamp.getTime());
+                  return html`<tr key=${`${entry.timestamp}-${index}`} className="border-b border-white/[0.05] last:border-0 hover:bg-white/[0.03]"><td className="whitespace-nowrap px-3 py-2 text-zinc-500">${hasTimestamp ? logDate.format(timestamp) : "—"}</td><td className="whitespace-nowrap px-3 py-2 text-zinc-500">${hasTimestamp ? logTime.format(timestamp) : "—"}</td><td className="whitespace-pre-wrap break-words px-3 py-2">${entry.message}</td></tr>`;
                 })}
-                ${!scanLogError && scanLog.length === 0 && html`<tr><td colSpan="3" className="px-3 py-4 text-zinc-500">${scanLogLoading ? "Protokoll wird geladen …" : "Noch keine Scanereignisse."}</td></tr>`}
+                ${!scanLogError && scanLog.length === 0 && html`<tr><td colSpan="3" className="px-3 py-4 text-zinc-500">${scanLogLoading ? t("log.loading") : t("log.empty")}</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -559,25 +571,25 @@ function ConfigPage() {
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown=${event => { if (event.target === event.currentTarget) setFolderPickerOpen(false); }}>
         <section role="dialog" aria-modal="true" aria-labelledby="folderPickerTitle" className="w-full max-w-lg overflow-hidden rounded-xl border border-white/10 bg-zinc-900 shadow-2xl shadow-black/50">
           <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
-            <div><h2 id="folderPickerTitle" className="m-0 text-base font-semibold text-white">Nextcloud-Zielordner</h2><p className="mb-0 mt-1 text-xs text-zinc-500">Ordner auf dem verbundenen Konto auswählen</p></div>
-            <button type="button" onClick=${() => setFolderPickerOpen(false)} className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-white">Schließen</button>
+            <div><h2 id="folderPickerTitle" className="m-0 text-base font-semibold text-white">${t("folder.title")}</h2><p className="mb-0 mt-1 text-xs text-zinc-500">${t("folder.intro")}</p></div>
+            <button type="button" onClick=${() => setFolderPickerOpen(false)} className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-white">${t("folder.close")}</button>
           </div>
           <div className="px-5 py-4">
-            <nav aria-label="Ordnerpfad" className="mb-3 flex flex-wrap items-center gap-1 text-sm">
-              <button type="button" disabled=${folderLoading} onClick=${() => browseNextcloudFolders("")} className="rounded px-1.5 py-1 text-emerald-200 hover:bg-white/5 disabled:opacity-50">Benutzerordner</button>
+            <nav aria-label=${t("folder.path")} className="mb-3 flex flex-wrap items-center gap-1 text-sm">
+              <button type="button" disabled=${folderLoading} onClick=${() => browseNextcloudFolders("")} className="rounded px-1.5 py-1 text-emerald-200 hover:bg-white/5 disabled:opacity-50">${t("folder.home")}</button>
               ${folderPath.split("/").filter(Boolean).map((part, index, parts) => html`<span key=${`${index}-${part}`} className="flex items-center gap-1 text-zinc-600"><span>/</span><button type="button" disabled=${folderLoading} onClick=${() => browseNextcloudFolders(parts.slice(0, index + 1).join("/"))} className="rounded px-1.5 py-1 text-emerald-200 hover:bg-white/5 disabled:opacity-50">${part}</button></span>`)}
             </nav>
             <div className="max-h-72 min-h-32 overflow-y-auto rounded-lg border border-white/10 bg-zinc-950/40" aria-live="polite">
-              ${folderLoading && html`<p className="m-0 p-4 text-sm text-zinc-400">Ordner werden geladen …</p>`}
+              ${folderLoading && html`<p className="m-0 p-4 text-sm text-zinc-400">${t("folder.loading")}</p>`}
               ${!folderLoading && folderError && html`<p className="m-0 p-4 text-sm text-rose-300">${folderError}</p>`}
-              ${!folderLoading && !folderError && folderEntries.length === 0 && html`<p className="m-0 p-4 text-sm text-zinc-500">Keine Unterordner vorhanden.</p>`}
+              ${!folderLoading && !folderError && folderEntries.length === 0 && html`<p className="m-0 p-4 text-sm text-zinc-500">${t("folder.empty")}</p>`}
               ${!folderLoading && !folderError && folderEntries.map(entry => html`<button key=${entry.path} type="button" onClick=${() => browseNextcloudFolders(entry.path)} className="flex w-full items-center gap-3 border-b border-white/[0.06] px-4 py-3 text-left text-sm text-zinc-200 transition last:border-0 hover:bg-white/[0.05]"><${Icon} name="folder" className="text-emerald-300" /><span className="min-w-0 flex-1 truncate">${entry.name}</span><span className="text-zinc-500">›</span></button>`)}
             </div>
-            <p className="mb-0 mt-3 truncate text-xs text-zinc-500" title=${folderPath}>Auswahl: ${folderPath || "Benutzerordner"}</p>
+            <p className="mb-0 mt-3 truncate text-xs text-zinc-500" title=${folderPath}>${t("folder.selection", { path: folderPath || t("folder.home") })}</p>
           </div>
           <div className="flex justify-end gap-2 border-t border-white/[0.08] bg-zinc-950/30 px-5 py-4">
-            <button type="button" onClick=${() => setFolderPickerOpen(false)} className="h-10 rounded-lg px-3 text-sm font-medium text-zinc-400 transition hover:bg-white/5 hover:text-white">Abbrechen</button>
-            <button type="button" disabled=${!folderPath || folderLoading || !!folderError} onClick=${() => { update("nextcloud_folder", folderPath); setFolderPickerOpen(false); }} className="h-10 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-40">Diesen Ordner wählen</button>
+            <button type="button" onClick=${() => setFolderPickerOpen(false)} className="h-10 rounded-lg px-3 text-sm font-medium text-zinc-400 transition hover:bg-white/5 hover:text-white">${t("folder.cancel")}</button>
+            <button type="button" disabled=${!folderPath || folderLoading || !!folderError} onClick=${() => { update("nextcloud_folder", folderPath); setFolderPickerOpen(false); }} className="h-10 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-40">${t("folder.select")}</button>
           </div>
         </section>
       </div>
@@ -609,7 +621,7 @@ function NumberField({ label, suffix, value, onChange, disabled = false }) {
 }
 
 function RangeField({ label, value, onChange, disabled }) {
-  return html`<div><div className="mb-2 flex items-center justify-between gap-2"><label className="m-0 text-xs font-medium text-zinc-400">${label}</label><output className="text-xs font-semibold tabular-nums text-emerald-200">${disabled ? "Aus" : value}</output></div><input type="range" min="0" max="20" step="0.5" disabled=${disabled} value=${disabled ? "0" : value} onChange=${event => onChange(event.target.value)} className="h-2 w-full cursor-pointer accent-emerald-300 disabled:cursor-not-allowed disabled:opacity-30" /></div>`;
+  return html`<div><div className="mb-2 flex items-center justify-between gap-2"><label className="m-0 text-xs font-medium text-zinc-400">${label}</label><output className="text-xs font-semibold tabular-nums text-emerald-200">${disabled ? t("profile.off") : value}</output></div><input type="range" min="0" max="20" step="0.5" disabled=${disabled} value=${disabled ? "0" : value} onChange=${event => onChange(event.target.value)} className="h-2 w-full cursor-pointer accent-emerald-300 disabled:cursor-not-allowed disabled:opacity-30" /></div>`;
 }
 
 class AppBoundary extends React.Component {
@@ -628,7 +640,7 @@ class AppBoundary extends React.Component {
 
   render() {
     if (this.state.error) {
-      return React.createElement("main", { className: "mx-auto max-w-xl p-8 text-sm text-rose-200", role: "alert" }, "Die Konfigurationsseite konnte nicht geladen werden. Bitte Seite neu laden.");
+      return React.createElement("main", { className: "mx-auto max-w-xl p-8 text-sm text-rose-200", role: "alert" }, t("app.failed"));
     }
     return this.props.children;
   }

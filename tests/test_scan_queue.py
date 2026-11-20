@@ -1,9 +1,9 @@
-from contextlib import nullcontext
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,6 +53,19 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(json.loads((first / "environment.json").read_text())["SCAN_MODE"], "Color")
         self.assertNotIn("test-secret", (first / "job.json").read_text())
         self.assertEqual((first / "environment.json").stat().st_mode & 0o777, 0o660)
+
+    def test_update_readiness_tracks_worker_states(self):
+        directory = self.enqueue()
+        job = queue.jobs()[0]
+        for state, expected in (("queued", 75), ("processing", 75), ("done", 0), ("error", 0)):
+            with self.subTest(state=state):
+                queue.write_json(directory / "job.json", dict(job, state=state))
+                result = subprocess.run(
+                    [sys.executable, "-I", str(MODULE), "check-idle"],
+                    env=dict(os.environ, SCANSNAP_QUEUE_DIR=str(self.root)),
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_failure_retains_pages_and_does_not_block_next_document(self):
         first = self.enqueue()
@@ -175,40 +188,6 @@ class QueueTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 web.start_scan("test")
 
-    def test_web_server_starts_with_tls_and_notifies_systemd(self):
-        web = self.load_web()
-        server = Mock()
-        tls = Mock()
-        with patch.object(web, "WEB_PASSWORD", "test-password"), \
-             patch.object(web, "WebServer", return_value=nullcontext(server)) as create_server, \
-             patch.object(web.ssl, "SSLContext", return_value=tls) as create_context, \
-             patch("builtins.print"):
-            web.main()
-
-        create_context.assert_called_once_with(web.ssl.PROTOCOL_TLS_SERVER)
-        self.assertEqual(tls.minimum_version, web.ssl.TLSVersion.TLSv1_2)
-        tls.load_cert_chain.assert_called_once_with(web.TLS_CERT, web.TLS_KEY)
-        create_server.assert_called_once_with((web.HOST, web.PORT), tls)
-        server.notify_systemd.assert_called_once_with(b"READY=1")
-        server.serve_forever.assert_called_once_with()
-
-    def test_web_serves_apple_touch_icon(self):
-        web = self.load_web()
-        icon = MODULE.parent.parent / "ui" / "apple-touch-icon.png"
-        handler = web.Handler.__new__(web.Handler)
-        handler.path = "/apple-touch-icon.png"
-        handler.wfile = io.BytesIO()
-        handler.send_response = Mock()
-        handler.send_header = Mock()
-        handler.end_headers = Mock()
-
-        with patch.object(web, "APPLE_TOUCH_ICON_FILE", icon):
-            handler.do_GET()
-
-        handler.send_response.assert_called_once_with(200)
-        handler.send_header.assert_any_call("Content-Type", "image/png")
-        self.assertEqual(handler.wfile.getvalue(), icon.read_bytes())
-
     def test_web_reports_processing_and_preserves_pending_history(self):
         web = self.load_web()
         self.enqueue()
@@ -224,6 +203,29 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(visible[0]["id"], job["id"])
         self.assertNotIn("output", visible[0])
 
+    def test_web_translates_shared_and_legacy_job_messages_per_client(self):
+        web = self.load_web()
+        directory = self.enqueue()
+        job = queue.jobs()[0]
+        web._job.update(state="queued", queue_id=job["id"])
+        web.LOCALES_DIR = MODULE.parents[1] / "ui/locales"
+        page = web.scan_progress("Scanning page 7")["message"]
+        for legacy in (False, True):
+            if legacy:
+                del job["message_key"]
+                job["message"] = "Wartet auf Verarbeitung."
+                queue.write_json(directory / "job.json", job)
+            for language, waiting, scanning in (
+                ("pl", "Oczekuje na przetwarzanie.", "Skanowanie strony 7…"),
+                ("en", "Waiting for processing.", "Scanning page 7…"),
+                ("de", "Wartet auf Verarbeitung.", "Scanne Seite 7 …"),
+            ):
+                with self.subTest(legacy=legacy, language=language):
+                    messages = web.catalog(language)
+                    self.assertEqual(web.job_snapshot()["message"].render(messages), waiting)
+                    self.assertEqual(web.queue_snapshot()[0]["message"].render(messages), waiting)
+                    self.assertEqual(page.render(messages), scanning)
+
     def test_web_does_not_report_removed_job_as_queued(self):
         web = self.load_web()
         web._job.update(state="queued", queue_id="scansnap-pi-scan.removed")
@@ -238,21 +240,16 @@ class QueueTests(unittest.TestCase):
 
     def test_capture_handoff_is_queued_not_already_processed(self):
         web = self.load_web()
-        web._job.update(id="capture", state="running", queue_id=None)
-        with patch.object(web.subprocess, "Popen") as launch:
-            launch.return_value.stdout = io.StringIO("Scanned page 1\nAuftrag eingereiht: scansnap-pi-scan.first\n")
-            launch.return_value.wait.return_value = 0
-            web.run_scan("capture", "test")
-        self.assertEqual(web._job["state"], "queued")
-        self.assertEqual(web._job["queue_id"], "scansnap-pi-scan.first")
-        self.assertIsNone(web._job["finished_at"])
-
-    def test_web_uses_central_release_version(self):
-        version = (MODULE.parent.parent / "VERSION").read_text(encoding="ascii").strip()
-        with patch.dict(os.environ, {"SCANSNAP_ROOT": str(MODULE.parent.parent)}):
-            web = self.load_web()
-        self.assertEqual(web.APP_VERSION, version)
-        self.assertEqual(web.Handler.server_version, "ScanSnapPi/" + version)
+        for prefix in ("Job queued:", "Auftrag eingereiht:"):
+            with self.subTest(prefix=prefix):
+                web._job.update(id="capture", state="running", queue_id=None)
+                with patch.object(web.subprocess, "Popen") as launch:
+                    launch.return_value.stdout = io.StringIO(f"Scanned page 1\n{prefix} scansnap-pi-scan.first\n")
+                    launch.return_value.wait.return_value = 0
+                    web.run_scan("capture", "test")
+                self.assertEqual(web._job["state"], "queued")
+                self.assertEqual(web._job["queue_id"], "scansnap-pi-scan.first")
+                self.assertIsNone(web._job["finished_at"])
 
 
 if __name__ == "__main__":

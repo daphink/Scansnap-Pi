@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import img2pdf
 import requests
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 MONTHS = {
     "januar": 1, "jan": 1, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3,
@@ -84,11 +84,15 @@ def classify_auto_page(path: Path) -> str:
         color_sample = source.convert("RGB")
         color_sample.thumbnail((512, 512))
         total = color_sample.width * color_sample.height
-        color_pixels = sum(
-            max(red, green, blue) - min(red, green, blue) >= 28
-            and 30 <= (red + green + blue) // 3 <= 245
-            for red, green, blue in color_sample.getdata()
-        )
+        red, green, blue = color_sample.split()
+        lightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
+        chroma = ImageChops.subtract(lightest, darkest).point(lambda spread: 255 if spread >= 28 else 0)
+        # With a spread of at least 28 the channel sum is at most 737 (mean < 246).
+        # Only the lower brightness bound remains. Clipping the sum at 255 preserves it.
+        channel_sum = color_sample.convert("L", (1, 1, 1, 0))
+        bright = channel_sum.point(lambda value: 255 if value >= 90 else 0)
+        color_pixels = ImageChops.darker(chroma, bright).histogram()[255]
         if total and color_pixels / total >= 0.001:
             return "Color"
 
@@ -144,8 +148,7 @@ def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)
-        label = {"Color": "Farbe", "Gray": "Graustufen", "Lineart": "Schwarzweiß"}[profile]
-        print(f"Automatik: Seite {index} -> {label}")
+        print(f"Automatic profile: page {index} -> {profile}")
     return prepared_pages
 
 
@@ -194,7 +197,7 @@ def llm_title(text: str):
         )
         return r.json()["choices"][0]["message"]["content"].strip().strip('"')
     except Exception as e:
-        print(f"LLM fehlgeschlagen, nutze Heuristik: {e}", file=sys.stderr)
+        print(f"LLM request failed. Using the filename heuristic: {e}", file=sys.stderr)
         return None
 
 
@@ -243,16 +246,16 @@ def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
         build_pdf(pages, pdf)
         if no_upload:
             if output is None:
-                raise ValueError("Für einen Scan ohne Upload muss --output gesetzt sein.")
+                raise ValueError("--output is required when uploading is disabled.")
             output.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(pdf, output)
-            print(f"Testscan erstellt: {output.name}")
+            print(f"Test scan created: {output.name}")
         else:
             text = pdf_text(pdf)
             title = safe(llm_title(text) or heuristic_title(text))
             name = f"{find_date(text).isoformat()}_{title}.pdf"
             final = upload(pdf, name)
-            print(f"Hochgeladen: {final}")
+            print(f"Uploaded: {final}")
 
 
 if __name__ == "__main__":

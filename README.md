@@ -13,8 +13,15 @@ ScanSnap-Pi verwandelt einen Raspberry Pi mit Fujitsu ScanSnap iX500 in ein selb
 - OCR und Erstellung durchsuchbarer PDFs mit automatisch ermitteltem Datum und Titel.
 - Ablage fertiger Scans in Nextcloud per WebDAV; Testscans bleiben lokal.
 - Weboberfläche zum Verwalten der Einstellungen, für Scannerstatus und Scanprotokoll sowie zum sicheren Abbrechen laufender Scans.
+- Die Weboberfläche verwendet die erste unterstützte Sprache aus den Spracheinstellungen des Browsers: Deutsch, Englisch oder Polnisch. Ohne Treffer erscheint sie auf Englisch. Nach einer Änderung der Browsersprache die Seite neu laden. Die OCR-Sprache lässt sich separat im Scanprofil einstellen.
 
 Die Projektversion steht zentral in [VERSION](VERSION) und wird im Webserver-Header verwendet.
+
+## Version 1.3.0
+
+- Die Weboberfläche unterstützt Deutsch, Englisch und Polnisch. Die Sprache richtet sich nach den Browsereinstellungen.
+- Neue Diagnosemeldungen erscheinen auf Englisch.
+- Der SSH-Updater prüft vor der Installation, ob Scanner und Warteschlange frei sind.
 
 ## Version 1.2.0
 
@@ -43,8 +50,8 @@ Der Worker prüft beim Start und danach ungefähr stündlich, ob erfolgreiche Au
 ## Installation (Raspberry Pi OS / Debian)
 
 1. iX500 per USB anschließen und Raspberry Pi mit dem Heimnetz verbinden.
-2. Im Projektverzeichnis `sudo bash deploy/install.sh` ausführen. Das Setup installiert SANE, OCR, den Webdienst und den Queue-Worker, richtet das `fujitsu`-Backend sowie den `scanbd`/`scanbm`-Proxy ein, erzeugt ein selbstsigniertes HTTPS-Zertifikat und ein zufälliges Web-Passwort. Bestehende Installationen erhalten die Queue und HTTPS durch erneutes Ausführen des Installers. Vor Updates alle Einzüge und Queue-Verarbeitungen abschließen lassen.
-3. Die ausgegebene Webadresse im Browser öffnen und mit dem angezeigten Web-Passwort anmelden. Das Passwort lässt sich später mit `sudo cat /etc/scansnap/web.env` erneut anzeigen.
+2. Im Projektverzeichnis `sudo bash deploy/install.sh` ausführen. Das Setup installiert SANE, OCR, den Webdienst und den Queue-Worker, richtet das `fujitsu`-Backend sowie den `scanbd`/`scanbm`-Proxy ein und erzeugt ein selbstsigniertes HTTPS-Zertifikat und ein zufälliges Web-Passwort.
+3. Das Web-Passwort auf dem Pi mit `sudo cat /etc/scansnap/web.env` nachsehen und damit an der ausgegebenen Webadresse anmelden.
 4. Unter „Einstellungen“ Nextcloud-URL, Benutzer und App-Passwort eintragen und speichern. „Nextcloud testen“ prüft den Zielordner mit einer temporären Datei, die danach gelöscht wird.
 5. „Scanner prüfen“ kontrolliert die SANE-Erkennung. „Testscan erstellen“ scannt und verarbeitet ein PDF mit OCR, ohne es hochzuladen. Erst „Scannen & nach Nextcloud senden“ lädt Dokumente hoch.
 
@@ -56,6 +63,20 @@ SANE verwendet das eingebaute `fujitsu`-Backend; eine separate Firmwaredatei ist
 Das Scanprotokoll in der Weboberfläche zeigt die letzten 120 mit Datum und Uhrzeit versehenen Einträge von Button- und Webscans; Datum, Uhrzeit und Ereignis sind sortierbar, neue Einträge stehen oben. Der Log wird bei 1 MiB begrenzt. Der Webdienst verwendet HTTPS auf Port 8080 und ist für ein vertrauenswürdiges Heimnetz gedacht. Das automatisch erzeugte Zertifikat ist selbstsigniert, daher kann der Browser beim ersten Aufruf eine Vertrauenswarnung anzeigen. Den Port 8080 nicht ins Internet weiterleiten.
 Das Farbschema kann pro Browser auf „System“, „Hell“ oder „Dunkel“ gestellt werden. „System“ folgt automatisch der Farbpräferenz von Betriebssystem und Browser.
 
+## Update vom Mac
+
+Im lokalen Projektverzeichnis auf dem Mac ausführen
+
+```sh
+bash deploy/update.sh
+```
+
+Der Befehl überträgt die von Git erfassten Installations- und Anwendungsdateien aus der aktuellen Arbeitskopie an den SSH-Alias `scansnap-pi`. Lokale Änderungen an diesen Dateien sind eingeschlossen. Auf dem Pi werden eine bestehende Installation und passwortloses `sudo -n` benötigt.
+
+Mit `bash deploy/update.sh --check` lässt sich vorab prüfen, ob der Pi erreichbar und für ein Update frei ist. Beim Update hält der Installer die Scansperre bis zum Ende. Läuft bereits ein Einzug oder ein Update, bricht der Befehl mit Status 75 ab. Dasselbe gilt, solange Dokumente auf Verarbeitung warten, die OCR läuft oder ein Upload aktiv ist. Sobald der Pi frei ist, denselben Befehl erneut ausführen.
+
+Der Installer übernimmt die gespeicherten Einstellungen, das Web-Passwort, das TLS-Zertifikat und die Warteschlange. Er installiert fehlende Abhängigkeiten, startet die Dienste neu und prüft ihren Status.
+
 ## Deinstallation
 
 `sudo bash deploy/uninstall.sh` fragt vor dem Entfernen nach Bestätigung, stoppt die Dienste und löscht App-Konfiguration, Web-Passwort, lokale Testscans und die gesamte Warteschlange einschließlich noch nicht verarbeiteter Rohseiten. Vorhandene `scanbd`-Konfiguration und der vorherige Dienstzustand werden wiederhergestellt.
@@ -66,9 +87,12 @@ Systempakete bleiben standardmäßig erhalten, da sie auch von anderer Software 
 
 `scanimage -L`, `systemctl status scansnap-web scansnap-worker scanbd inetd` und `journalctl -u scansnap-web -u scansnap-worker -u scanbd -f`. Die Oberfläche ist unter `https://<pi-hostname>:8080` erreichbar. Details zur Verarbeitung stehen im jeweiligen `process.log` unter `/var/lib/scansnap/queue/`.
 
-Der HTTPS-Dienst begrenzt die Zahl gleichzeitiger Verbindungen und beendet inaktive Verbindungen nach einem Zeitlimit. systemd startet den Webdienst nach einem Prozessabbruch oder bei ausbleibendem Lebenszeichen der Annahmeschleife automatisch neu. Wenn der Browser den Pi nicht erreicht, prüft `curl -k --max-time 5 https://127.0.0.1:8080/api/session` direkt auf dem Pi, ob der HTTPS-Dienst antwortet. `journalctl -u scansnap-web -b -1` zeigt das Dienstprotokoll des vorherigen Startvorgangs, wenn das Journal dauerhaft gespeichert wird.
+ScanSnap Pi schreibt neue Diagnosemeldungen auf Englisch. Die Weboberfläche zeigt die gespeicherten Protokollzeilen im Original an. Statusmeldungen zur Warteschlange verwenden die Browsersprache.
 
-Lokale Queue- und HTTPS-Tests ohne Scanner und ohne Upload: `python3 -m unittest discover -s tests -v`. Der HTTPS-Test benötigt `requests` aus [requirements.txt](requirements.txt) und `openssl`. Syntaxprüfungen: `python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py` und `bash -n deploy/install.sh deploy/uninstall.sh scansnap/scan.sh`.
+Der Webdienst verwendet Tornado für HTTPS auf Port 8080. Der Installer installiert Tornado in der Python-Umgebung der Anwendung. Der Dienst nimmt bis zu 16 Verbindungen gleichzeitig an. Für den TLS-Verbindungsaufbau und die HTTP-Header stehen zusammen fünf Sekunden zur Verfügung. systemd überwacht die Ereignisschleife und startet den Dienst bei ausbleibendem Lebenszeichen neu. Mit `curl -k --max-time 5 https://127.0.0.1:8080/api/session` lässt sich direkt auf dem Pi prüfen, ob der Dienst antwortet. `journalctl -u scansnap-web -b -1` zeigt das Dienstprotokoll des vorherigen Startvorgangs, wenn das Journal dauerhaft gespeichert wird.
+
+Für die lokalen Tests in einer virtuellen Python-Umgebung `python3 -m pip install -r requirements.txt` ausführen. `python3 -m unittest discover -s tests -v` prüft Warteschlange, Farbklassifizierung und HTTPS ohne Scanner oder Upload. Die HTTPS-Tests verwenden `openssl`, einen lokalen Testport und temporäre Zugangsdaten. Die Python-Syntax lässt sich mit `python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py` prüfen. Für die Shell-Syntax `bash -n` einzeln auf `deploy/install.sh`, `deploy/uninstall.sh` und `scansnap/scan.sh` anwenden.
+
 Der Button-Name im Filter (`^scan.*`) in [scanbd.conf](deploy/scanbd.conf) kann je nach Backend abweichen (`scanimage -A` zeigt Optionen).
 
 ## Hinweis
