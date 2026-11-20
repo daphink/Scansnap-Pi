@@ -356,6 +356,16 @@ function ConfigPage() {
   const duplex = config.scan_source === "ADF Duplex";
   const hardwareScanRunning = scanner.busy && job.state !== "running";
   const running = job.state === "running" || scanner.busy;
+  let lastScanStatus = "Noch keine Scans";
+  if (running) {
+    lastScanStatus = hardwareScanRunning ? "Einzug · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft");
+  } else if (job.state === "queued") {
+    lastScanStatus = scanPhaseLabels[job.phase];
+  } else if (job.state === "expired") {
+    lastScanStatus = "Verlauf bereinigt";
+  } else if (job.finished_at) {
+    lastScanStatus = { done: "Abgeschlossen", cancelled: "Abgebrochen" }[job.state] || "Fehlgeschlagen";
+  }
   const pendingCount = queue.filter(entry => entry.state === "queued").length;
   const processingCount = queue.filter(entry => entry.state === "processing").length;
   const currentStatusMessage = hardwareScanRunning
@@ -427,7 +437,7 @@ function ConfigPage() {
         <section id="overview" className="mb-8 grid overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60 shadow-xl shadow-black/20 backdrop-blur-xl sm:grid-cols-3">
           ${React.createElement(Status, { label: "Scanner", value: scanner.busy ? "Papiereinzug" : scanner.available ? "Bereit" : "Nicht erkannt", ok: scanner.available, detail: scanner.busy ? scanner.message : scanner.available ? "FUJITSU ScanSnap iX500" : scanner.message })}
           ${React.createElement(Status, { label: "Scanner-Taste", value: scanbd === "active" ? "Aktiv" : `Nicht aktiv (${scanbd})`, ok: scanbd === "active" })}
-          ${React.createElement(Status, { label: "Letzter Scan", value: running ? (hardwareScanRunning ? "Einzug · Scanner-Taste" : (scanPhaseLabels[job.phase] || "Läuft")) : job.state === "queued" ? scanPhaseLabels[job.phase] : job.finished_at ? (job.state === "done" ? "Abgeschlossen" : job.state === "cancelled" ? "Abgebrochen" : "Fehlgeschlagen") : "Noch keine Scans", detail: currentStatusMessage })}
+          ${React.createElement(Status, { label: "Letzter Scan", value: lastScanStatus, detail: currentStatusMessage })}
         </section>
 
         <section id="scan" className="mb-9 scroll-mt-6">

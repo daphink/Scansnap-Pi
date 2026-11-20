@@ -51,6 +51,9 @@ TLS_CERT = os.environ.get("SCANSNAP_TLS_CERT", "/etc/scansnap/tls/web.crt")
 TLS_KEY = os.environ.get("SCANSNAP_TLS_KEY", "/etc/scansnap/tls/web.key")
 SESSION_SECONDS = 12 * 60 * 60
 MAX_BODY = 16384
+MAX_CONNECTIONS = 16
+TLS_HANDSHAKE_TIMEOUT = 5
+HTTP_IO_TIMEOUT = 15
 
 CONFIG_FIELDS = {
     "NEXTCLOUD_URL": "nextcloud_url",
@@ -313,6 +316,8 @@ def job_snapshot() -> dict:
                           phase=state, message=queued["message"])
             if queued.get("finished_at"):
                 result["finished_at"] = datetime.fromtimestamp(queued["finished_at"], timezone.utc).isoformat()
+        else:
+            result.update(state="expired", phase="expired", message="Der Auftrag ist nicht mehr in der Warteschlange.")
     return result
 
 
@@ -717,17 +722,73 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(500, {"error": "Konfiguration konnte nicht gespeichert werden."})
 
 
+class WebServer(ThreadingHTTPServer):
+    request_queue_size = MAX_CONNECTIONS
+
+    def __init__(self, address: tuple[str, int], tls: ssl.SSLContext) -> None:
+        self.tls = tls
+        self.connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.notify_socket = os.environ.get("NOTIFY_SOCKET", "")
+        if self.notify_socket.startswith("@"):
+            self.notify_socket = "\0" + self.notify_socket[1:]
+        # Notify from the accept loop so systemd notices if that loop stops.
+        watchdog_usec = int(os.environ.get("WATCHDOG_USEC", "0"))
+        watchdog_pid = int(os.environ.get("WATCHDOG_PID", str(os.getpid())))
+        self.watchdog_interval = watchdog_usec / 2_000_000 if watchdog_pid == os.getpid() else 0
+        self.next_watchdog = 0.0
+        super().__init__(address, Handler)
+
+    def notify_systemd(self, message: bytes) -> None:
+        if self.notify_socket:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+                notifier.setblocking(False)
+                notifier.sendto(message, self.notify_socket)
+
+    def service_actions(self) -> None:
+        now = time.monotonic()
+        if self.watchdog_interval and now >= self.next_watchdog:
+            try:
+                self.notify_systemd(b"WATCHDOG=1")
+            except BlockingIOError:
+                return
+            self.next_watchdog = now + self.watchdog_interval
+
+    def process_request(self, request: socket.socket, client_address: tuple) -> None:
+        if not self.connections.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.connections.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: tuple) -> None:
+        try:
+            # TLS on the listening socket would perform the handshake in accept().
+            with self.tls.wrap_socket(request, server_side=True, do_handshake_on_connect=False) as connection:
+                connection.settimeout(TLS_HANDSHAKE_TIMEOUT)
+                connection.do_handshake()
+                connection.settimeout(HTTP_IO_TIMEOUT)
+                super().process_request_thread(connection, client_address)
+        except OSError:
+            # Clients can disconnect or time out before sending an HTTP request.
+            pass
+        finally:
+            request.close()
+            self.connections.release()
+
+
 def main() -> None:
     if not WEB_PASSWORD:
         raise SystemExit("SCANSNAP_WEB_PASSWORD fehlt; Webdienst wird nicht gestartet.")
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(TLS_CERT, TLS_KEY)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    server.daemon_threads = True
-    print(f"ScanSnap Pi Webserver läuft auf https://{HOST}:{PORT}", flush=True)
-    server.serve_forever()
+    with WebServer((HOST, PORT), tls) as server:
+        server.notify_systemd(b"READY=1")
+        print(f"ScanSnap Pi Webserver läuft auf https://{HOST}:{server.server_port}", flush=True)
+        server.serve_forever()
 
 
 if __name__ == "__main__":

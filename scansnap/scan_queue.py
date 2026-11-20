@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +18,9 @@ import time
 QUEUE_DIR = Path(os.environ.get("SCANSNAP_QUEUE_DIR", "/var/lib/scansnap/queue"))
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
 LOG_FILE = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
+FINISHED_RETENTION = 30 * 24 * 60 * 60
+CLEANUP_INTERVAL = 60 * 60
+CLEANUP_SUFFIX = ".cleanup"
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -65,11 +69,37 @@ def enqueue(directory: Path, kind: str, output: str) -> str:
 def jobs() -> list[dict]:
     result = []
     for path in QUEUE_DIR.glob("scansnap-pi-scan.*/job.json"):
+        if path.parent.name.endswith(CLEANUP_SUFFIX) or path.parent.is_symlink():
+            continue
         try:
-            result.append(json.loads(path.read_text(encoding="utf-8")))
+            job = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if (isinstance(job, dict) and job.get("id") == path.parent.name
+                and type(job.get("created_at")) is int and isinstance(job.get("state"), str)):
+            result.append(job)
     return sorted(result, key=lambda job: job["created_at"])
+
+
+def prune_finished_jobs(entries: list[dict]) -> None:
+    cutoff = time.time() - FINISHED_RETENTION
+    for job in entries:
+        finished = job.get("finished_at")
+        if job["state"] != "done" or type(finished) not in (int, float) or not 0 < finished <= cutoff:
+            continue
+        directory = QUEUE_DIR / job["id"]
+        # Move the job out of the visible queue before deletion so a partial
+        # removal can resume even if it already removed job.json.
+        try:
+            directory.rename(directory.with_name(directory.name + CLEANUP_SUFFIX))
+        except OSError as exc:
+            print(f"Auftrag konnte nicht zur Bereinigung vorgemerkt werden: {exc}", file=sys.stderr)
+
+    for directory in QUEUE_DIR.glob(f"scansnap-pi-scan.*{CLEANUP_SUFFIX}"):
+        try:
+            shutil.rmtree(directory)
+        except OSError as exc:
+            print(f"Auftragsordner konnte nicht bereinigt werden: {exc}", file=sys.stderr)
 
 
 def process_job(job: dict) -> None:
@@ -114,11 +144,17 @@ def worker() -> None:
     QUEUE_DIR.mkdir(parents=True, exist_ok=True)
     with (QUEUE_DIR / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        next_cleanup = time.monotonic()
         while True:
-            for job in jobs():
-                if job["state"] in {"queued", "processing"}:
-                    process_job(job)
-            time.sleep(1)
+            entries = jobs()
+            if time.monotonic() >= next_cleanup:
+                prune_finished_jobs(entries)
+                next_cleanup = time.monotonic() + CLEANUP_INTERVAL
+            job = next((job for job in entries if job["state"] in {"queued", "processing"}), None)
+            if job is None:
+                time.sleep(1)
+            else:
+                process_job(job)
 
 
 if __name__ == "__main__":

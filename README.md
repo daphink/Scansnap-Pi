@@ -38,6 +38,8 @@ Nach dem Einzug legt das Scanskript die Rohseiten und die zu diesem Zeitpunkt g�
 
 Die Queue übersteht einen Neustart. Unterbrochene Verarbeitungen werden erneut gestartet; bei einem Abbruch unmittelbar nach dem Upload kann dabei ein Duplikat in Nextcloud entstehen. Fehlgeschlagene Aufträge blockieren die folgenden nicht und behalten Rohseiten, Einstellungskopie und `process.log` im Auftragsordner; sie werden nicht automatisch wiederholt. Unvollständige oder abgebrochene Einzüge bleiben zur manuellen Prüfung liegen und werden nicht verarbeitet. Nach erfolgreicher Verarbeitung werden Rohseiten und Einstellungskopie entfernt. Fehlgeschlagene und unvollständige Aufträge belegen weiterhin Speicherplatz. Die Einstellungskopie enthält Zugangsdaten und ist nur für die Dienstkonten zugänglich. Ein Auftrag wird nach 30 Minuten Verarbeitung abgebrochen.
 
+Der Worker prüft beim Start und danach ungefähr stündlich, ob erfolgreiche Aufträge seit mindestens 30 Tagen abgeschlossen sind. Er löscht dann ihre Statusdatei und das zugehörige Verarbeitungsprotokoll aus der Warteschlange. Das allgemeine Scanprotokoll, das letzte lokale Test-PDF und die hochgeladenen PDFs bleiben erhalten. Fehlgeschlagene, abgebrochene und unvollständige Aufträge bleiben zur manuellen Prüfung verfügbar.
+
 ## Installation (Raspberry Pi OS / Debian)
 
 1. iX500 per USB anschließen und Raspberry Pi mit dem Heimnetz verbinden.
@@ -62,8 +64,11 @@ Systempakete bleiben standardmäßig erhalten, da sie auch von anderer Software 
 
 ## Debuggen
 
-`scanimage -L`, `systemctl status scansnap-web scansnap-worker scanbd` und `journalctl -u scansnap-web -u scansnap-worker -u scanbd -f`. Die Oberfläche ist unter `https://<pi-hostname>:8080` erreichbar. Details zur Verarbeitung stehen im jeweiligen `process.log` unter `/var/lib/scansnap/queue/`.
-Lokale Queue-Tests ohne Scanner und ohne Upload: `python3 -m unittest discover -s tests -v`. Syntaxprüfungen: `python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py` und `bash -n deploy/install.sh deploy/uninstall.sh scansnap/scan.sh`.
+`scanimage -L`, `systemctl status scansnap-web scansnap-worker scanbd inetd` und `journalctl -u scansnap-web -u scansnap-worker -u scanbd -f`. Die Oberfläche ist unter `https://<pi-hostname>:8080` erreichbar. Details zur Verarbeitung stehen im jeweiligen `process.log` unter `/var/lib/scansnap/queue/`.
+
+Der HTTPS-Dienst begrenzt die Zahl gleichzeitiger Verbindungen und beendet inaktive Verbindungen nach einem Zeitlimit. systemd startet den Webdienst nach einem Prozessabbruch oder bei ausbleibendem Lebenszeichen der Annahmeschleife automatisch neu. Wenn der Browser den Pi nicht erreicht, prüft `curl -k --max-time 5 https://127.0.0.1:8080/api/session` direkt auf dem Pi, ob der HTTPS-Dienst antwortet. `journalctl -u scansnap-web -b -1` zeigt das Dienstprotokoll des vorherigen Startvorgangs, wenn das Journal dauerhaft gespeichert wird.
+
+Lokale Queue- und HTTPS-Tests ohne Scanner und ohne Upload: `python3 -m unittest discover -s tests -v`. Der HTTPS-Test benötigt `requests` aus [requirements.txt](requirements.txt) und `openssl`. Syntaxprüfungen: `python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py` und `bash -n deploy/install.sh deploy/uninstall.sh scansnap/scan.sh`.
 Der Button-Name im Filter (`^scan.*`) in [scanbd.conf](deploy/scanbd.conf) kann je nach Backend abweichen (`scanimage -A` zeigt Optionen).
 
 ## Hinweis

@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import importlib.util
 import io
 import json
@@ -73,6 +74,47 @@ class QueueTests(unittest.TestCase):
         (directory / "p0001.pnm").write_bytes(b"partial page")
         self.assertEqual(queue.jobs(), [])
 
+    def test_cleanup_only_removes_successes_past_the_retention_period(self):
+        now = 2_000_000_000
+        old = now - queue.FINISHED_RETENTION
+        for name, state, finished in (
+            ("expired", "done", old),
+            ("recent", "done", old + 1),
+            ("failed", "error", old),
+            ("queued", "queued", old),
+            ("processing", "processing", old),
+            ("unknown-date", "done", None),
+        ):
+            directory = self.enqueue(name)
+            path = directory / "job.json"
+            job = json.loads(path.read_text())
+            queue.write_json(path, dict(job, state=state, finished_at=finished))
+            (directory / "process.log").write_text("Testprotokoll")
+
+        incomplete = self.root / "scansnap-pi-scan.incomplete"
+        incomplete.mkdir()
+        (incomplete / "p0001.pnm").write_bytes(b"partial page")
+        latest_pdf = self.root / "latest.pdf"
+        latest_pdf.write_bytes(b"%PDF-mock")
+        queue.LOG_FILE.write_text("Allgemeines Scanprotokoll")
+        with patch.object(queue.time, "time", return_value=now):
+            queue.prune_finished_jobs(queue.jobs())
+
+        self.assertEqual({job["id"].split(".", 1)[1] for job in queue.jobs()},
+                         {"recent", "failed", "queued", "processing", "unknown-date"})
+        self.assertFalse((self.root / "scansnap-pi-scan.expired").exists())
+        self.assertFalse(list(self.root.glob("*.cleanup")))
+        self.assertTrue((incomplete / "p0001.pnm").is_file())
+        self.assertTrue(latest_pdf.is_file())
+        self.assertTrue(queue.LOG_FILE.is_file())
+
+    def test_cleanup_resumes_after_an_interruption(self):
+        directory = self.root / "scansnap-pi-scan.interrupted.cleanup"
+        directory.mkdir()
+        (directory / "process.log").write_text("Altes Protokoll")
+        queue.prune_finished_jobs(queue.jobs())
+        self.assertFalse(directory.exists())
+
     def test_recovered_processing_job_finishes_without_upload_for_test(self):
         directory = self.enqueue()
         job = queue.jobs()[0]
@@ -133,13 +175,12 @@ class QueueTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 web.start_scan("test")
 
-    def test_web_server_wraps_socket_with_tls(self):
+    def test_web_server_starts_with_tls_and_notifies_systemd(self):
         web = self.load_web()
         server = Mock()
-        raw_socket = server.socket = object()
         tls = Mock()
         with patch.object(web, "WEB_PASSWORD", "test-password"), \
-             patch.object(web, "ThreadingHTTPServer", return_value=server), \
+             patch.object(web, "WebServer", return_value=nullcontext(server)) as create_server, \
              patch.object(web.ssl, "SSLContext", return_value=tls) as create_context, \
              patch("builtins.print"):
             web.main()
@@ -147,7 +188,8 @@ class QueueTests(unittest.TestCase):
         create_context.assert_called_once_with(web.ssl.PROTOCOL_TLS_SERVER)
         self.assertEqual(tls.minimum_version, web.ssl.TLSVersion.TLSv1_2)
         tls.load_cert_chain.assert_called_once_with(web.TLS_CERT, web.TLS_KEY)
-        tls.wrap_socket.assert_called_once_with(raw_socket, server_side=True)
+        create_server.assert_called_once_with((web.HOST, web.PORT), tls)
+        server.notify_systemd.assert_called_once_with(b"READY=1")
         server.serve_forever.assert_called_once_with()
 
     def test_web_serves_apple_touch_icon(self):
@@ -181,6 +223,11 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(len(visible), 101)
         self.assertEqual(visible[0]["id"], job["id"])
         self.assertNotIn("output", visible[0])
+
+    def test_web_does_not_report_removed_job_as_queued(self):
+        web = self.load_web()
+        web._job.update(state="queued", queue_id="scansnap-pi-scan.removed")
+        self.assertEqual(web.job_snapshot()["state"], "expired")
 
     def test_saved_settings_do_not_change_captured_document(self):
         web = self.load_web()
