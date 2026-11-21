@@ -16,6 +16,13 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Version history
 
+### 1.4.0
+
+- Moved the web interface, scanner button service, SANE proxy, and OCR worker into one Docker Compose service.
+- Added a Docker installer for Raspberry Pi OS and Debian 13. It configures the iX500 USB rule, builds the image, and verifies HTTPS after startup. If the scanner is connected, it also verifies detection through SANE.
+- Kept settings, credentials, certificates, and scan data on the host so they survive container replacement. The updater requires an idle scanner and queue and tries to restore the previous Docker release if verification fails.
+- Removed the native ScanSnap systemd services and translated the project documentation into English.
+
 ### 1.3.0
 
 - Added German, English, and Polish localization based on browser preferences.
@@ -83,6 +90,12 @@ bash deploy/update.sh
 The SSH updater copies the working versions of Git-tracked deployment and application files. The installer holds the shared scan lock and defers the update while paper is feeding or a job is waiting or being processed.
 
 The container preserves settings, credentials, and the certificate in `/etc/scansnap` on the host. The queue, logs, and latest test PDF live under `/var/lib/scansnap`. After startup the installer checks HTTPS and verifies discovery through `net:localhost:fujitsu:` if an iX500 is connected.
+
+### Moving from a native installation
+
+Version 1.4.0 supports updates for existing Docker installations. If you run an older version with native systemd services, plan a fresh Docker installation. Before retiring the native setup, let the scan queue finish and back up `/etc/scansnap` and `/var/lib/scansnap`. Keep those backups outside the live directories. They contain credentials and may contain raw scans. On the same Pi, stop the native ScanSnap services and free HTTPS port 8080 and the scanner before installing the container.
+
+The installer requires the original Docker user and group mapping to reuse populated data directories. For a fresh Docker installation, start with clean live directories and re-enter your settings in the web interface. Keep the native backup for historical scans and logs.
 
 ## Uninstall
 
