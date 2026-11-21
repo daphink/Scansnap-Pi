@@ -131,24 +131,60 @@ def crop_to_content(image: Image.Image, resolution: int, margin_mm: float = 6) -
     return image.crop((left, top, right, bottom))
 
 
-def prepare_auto_pages(pages: list[Path], output_dir: Path) -> list[Path]:
+def whiten_paper(image: Image.Image) -> Image.Image:
+    """Lift light, nearly neutral paper to white on RGB and grayscale pages."""
+    scale = min(1.0, 256 / max(image.size))
+    sample = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                          Image.Resampling.NEAREST)
+    if image.mode == "L":
+        paper = sorted(value for value in sample.getdata() if value >= 210)
+    else:
+        paper = sorted(min(rgb) for rgb in sample.getdata() if min(rgb) >= 210 and max(rgb) - min(rgb) <= 14)
+    if len(paper) < sample.width * sample.height / 5:
+        return image
+
+    # Allow for grain below the median paper tone. Fade the correction at ink edges.
+    white_point = max(210, paper[len(paper) // 2] - 10)
+    brightness_mask = [max(0, min(255, (v - white_point + 16) * 255 // 16)) for v in range(256)]
+    if image.mode == "L":
+        tones = [value + round((255 - value) * weight / 255) for value, weight in enumerate(brightness_mask)]
+        return image.point(tones)
+    neutral_mask = [max(0, min(255, (22 - v) * 255 // 8)) for v in range(256)]
+    # Limit temporary channels and masks to a strip, especially for 600 dpi scans.
+    for top in range(0, image.height, 128):
+        box = (0, top, image.width, min(top + 128, image.height))
+        red, green, blue = image.crop(box).split()
+        low = ImageChops.darker(red, ImageChops.darker(green, blue))
+        high = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+        spread = ImageChops.subtract(high, low)
+        mask = ImageChops.multiply(low.point(brightness_mask), spread.point(neutral_mask))
+        image.paste((255, 255, 255), box, mask)
+    return image
+
+
+def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
+    mode = os.environ.get("SCAN_MODE", "Color")
+    smooth = os.environ.get("SCAN_SMOOTH_BACKGROUND", os.environ.get("SCAN_REMOVE_BACKGROUND", "1")) == "1"
+    if mode != "Auto" and (mode not in {"Color", "Gray"} or not smooth):
+        return pages
     output_dir.mkdir(parents=True, exist_ok=True)
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
-        profile = classify_auto_page(page)
+        profile = classify_auto_page(page) if mode == "Auto" else mode
         with Image.open(page) as source:
-            if profile == "Color":
-                prepared = source.convert("RGB")
-            else:
-                prepared = source.convert("L")
+            prepared = source.convert("RGB" if profile == "Color" else "L")
             if profile == "Lineart":
                 prepared = prepared.point(lambda value: 255 if value >= 180 else 0, mode="1")
-            prepared = crop_to_content(prepared, resolution)
+            elif smooth:
+                prepared = whiten_paper(prepared)
+            if mode == "Auto":
+                prepared = crop_to_content(prepared, resolution)
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)
-        print(f"Automatic profile: page {index} -> {profile}")
+        if mode == "Auto":
+            print(f"Automatic profile: page {index} -> {profile}")
     return prepared_pages
 
 
@@ -239,9 +275,8 @@ def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     pages = [p for p in pages if not is_blank(p)]
     if not pages:
         sys.exit("Keine Seiten gefunden.")
-    with tempfile.TemporaryDirectory() as tmp:
-        if os.environ.get("SCAN_MODE", "Color") == "Auto":
-            pages = prepare_auto_pages(pages, Path(tmp) / "auto-pages")
+    with tempfile.TemporaryDirectory(prefix="scansnap-pi-scan.") as tmp:
+        pages = prepare_pages(pages, Path(tmp) / "pages")
         pdf = Path(tmp) / "scan.pdf"
         build_pdf(pages, pdf)
         if no_upload:

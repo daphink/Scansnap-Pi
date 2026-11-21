@@ -110,7 +110,7 @@ class WebServerTest(unittest.TestCase):
         self.assertTrue(cookie["secure"] and cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Strict")
         session = {"Cookie": f"{cookie.key}={cookie.value}", "Origin": f"https://localhost:{self.port}"}
-        settings = {"scan_mode": "Gray", "nextcloud_password": "local-test-secret"}
+        settings = {"scan_mode": "Gray", "scan_smooth_background": "0", "nextcloud_password": "local-test-secret"}
         foreign = {**session, "Origin": "https://example.invalid"}
         self.assertEqual(self.request("PUT", "/api/config", settings, foreign)[0], 403)
         self.assertEqual(self.request("PUT", "/api/config", {"scan_mode": "invalid"}, session)[0], 400)
@@ -119,6 +119,7 @@ class WebServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(json.loads(body)["scan_mode"], "Gray")
+        self.assertEqual(json.loads(body)["scan_smooth_background"], "0")
         self.assertTrue(json.loads(body)["nextcloud_password_set"])
         self.assertNotIn(b"local-test-secret", body)
         self.assertIn("SCAN_MODE=Gray", self.config.read_text())
