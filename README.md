@@ -49,12 +49,12 @@ Der Worker prüft beim Start und danach ungefähr stündlich, ob erfolgreiche Au
 
 ## Installation auf dem Raspberry Pi
 
-Auf Raspberry Pi OS oder Debian 13 (Trixie) den Scanner anschließen und auf dem Pi die Docker-Version aus dem Branch `umbau` installieren.
+Auf Raspberry Pi OS oder Debian 13 (Trixie) den Scanner anschließen und auf dem Pi die Docker-Version installieren.
 
 ```sh
 sudo apt update
 sudo apt install -y git
-git clone --branch umbau https://github.com/daphink/Scansnap-Pi.git
+git clone https://github.com/daphink/Scansnap-Pi.git
 cd Scansnap-Pi
 sudo bash deploy/install.sh
 ```
