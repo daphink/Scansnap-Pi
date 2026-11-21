@@ -1,5 +1,5 @@
 #!/bin/bash
-# Wird von scanbd beim Druck auf den Scanner-Button aufgerufen.
+# Called by scanbd when the scanner button is pressed.
 set -euo pipefail
 umask 0007
 set -a
@@ -87,7 +87,7 @@ trap 'if [ -z "$(find "$DIR" -name "*.pnm" -print -quit)" ] && [ ! -f "$DIR/job.
 LC_ALL=C.UTF-8 LANGUAGE=C scanimage "${DEVICE_ARGS[@]}" --source "${SCAN_SOURCE:-ADF Duplex}" --mode "$DEVICE_MODE" "${PROFILE_ARGS[@]}" "${AUTO_PAPER_ARGS[@]}" \
   --resolution "${SCAN_RESOLUTION:-300}" --page-width "${SCAN_PAGE_WIDTH:-210}" \
   --page-height "${SCAN_PAGE_HEIGHT:-297}" --batch="$DIR/p%04d.pnm" --format=pnm \
-  || [ -n "$(ls -A "$DIR")" ]  # Fehler am Papierende ignorieren
+  || [ -n "$(ls -A "$DIR")" ]  # Keep captured pages when the feeder runs out of paper.
 
 if [ "$ACTION" = "--test" ]; then
   /opt/scansnap/venv/bin/python /opt/scansnap/scan_queue.py enqueue "$DIR" --kind test --output "$TEST_PDF"

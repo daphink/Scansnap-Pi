@@ -178,7 +178,7 @@ def find_date(text: str) -> date:
 
 
 def llm_title(text: str):
-    url = os.environ.get("LLM_URL")  # OpenAI-kompatibel, z.B. https://api.openai.com/v1
+    url = os.environ.get("LLM_URL")  # OpenAI-compatible API, e.g. https://api.openai.com/v1
     if not url:
         return None
     try:
@@ -223,7 +223,7 @@ def upload(pdf: Path, name: str):
     path = ""
     for part in folder.split("/"):
         path += "/" + quote(part)
-        requests.request("MKCOL", root + path, auth=auth, timeout=30)  # 405 = existiert bereits
+        requests.request("MKCOL", root + path, auth=auth, timeout=30)  # HTTP 405 indicates that the collection already exists.
     target, n = name, 1
     while requests.head(f"{root}{path}/{quote(target)}", auth=auth, timeout=30).status_code == 200:
         n += 1

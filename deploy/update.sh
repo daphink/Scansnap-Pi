@@ -1,5 +1,5 @@
 #!/bin/bash
-# Aus der lokalen Arbeitskopie auf dem Mac ausführen.
+# Run from the local checkout on the Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
