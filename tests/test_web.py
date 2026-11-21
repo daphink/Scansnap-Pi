@@ -9,10 +9,25 @@ import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class ScanbdStatusTests(unittest.TestCase):
+    def test_daemon_status(self):
+        with patch.object(sys, "path", [str(ROOT / "scansnap"), *sys.path]):
+            from web import scanbd_status
+
+        command = ["pgrep", "-x", "scanbd"]
+        for code, expected in ((0, "active"), (1, "inactive"), (3, "unknown")):
+            result = subprocess.CompletedProcess(command, code)
+            with self.subTest(code=code), patch("subprocess.run", return_value=result) as run:
+                self.assertEqual(scanbd_status(), expected)
+                self.assertEqual(run.call_args.args[0], command)
 
 
 class WebServerTest(unittest.TestCase):
@@ -36,27 +51,31 @@ class WebServerTest(unittest.TestCase):
             port_probe.bind(("127.0.0.1", 0))
             cls.port = port_probe.getsockname()[1]
 
-        cls.notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        cls.addClassCleanup(cls.notify.close)
-        address = str(root / "notify")
-        cls.notify.bind(address)
-        cls.notify.settimeout(10)
+        (root / "web.env").write_text("SCANSNAP_WEB_PASSWORD='local-test'\n")
         environment = {
             **os.environ, "SCANSNAP_ROOT": str(ROOT), "SCANSNAP_CONFIG": str(cls.config),
-            "SCANSNAP_WEB_PASSWORD": "local-test", "SCANSNAP_WEB_HOST": "127.0.0.1",
+            "SCANSNAP_WEB_HOST": "127.0.0.1",
             "SCANSNAP_WEB_PORT": str(cls.port), "SCANSNAP_TLS_CERT": str(cert),
             "SCANSNAP_TLS_KEY": str(key), "SCANSNAP_TEST_PDF": str(cls.pdf),
-            "NOTIFY_SOCKET": address, "WATCHDOG_USEC": "2000000",
         }
-        environment.pop("WATCHDOG_PID", None)
+        environment.pop("SCANSNAP_WEB_PASSWORD", None)
         cls.server = subprocess.Popen([sys.executable, str(ROOT / "scansnap/web.py")], env=environment)
         cls.addClassCleanup(cls.server.wait, timeout=5)
         cls.addClassCleanup(cls.server.terminate)
-        if cls.notify.recv(128) != b"READY=1":
-            raise RuntimeError("Web service did not report readiness")
+        deadline = time.monotonic() + 10
+        while cls.server.poll() is None and time.monotonic() < deadline:
+            try:
+                if cls.request("GET", "/api/session")[0] == 200:
+                    break
+            except ConnectionRefusedError:
+                pass
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("Web service did not become ready")
 
-    def request(self, method, path, data=None, headers=None):
-        conn = http.client.HTTPSConnection("localhost", self.port, timeout=3, context=self.client_tls)
+    @classmethod
+    def request(cls, method, path, data=None, headers=None):
+        conn = http.client.HTTPSConnection("localhost", cls.port, timeout=3, context=cls.client_tls)
         try:
             body = json.dumps(data) if data is not None else None
             conn.request(method, path, body, {"Content-Type": "application/json", **(headers or {})})
@@ -73,8 +92,7 @@ class WebServerTest(unittest.TestCase):
             silent_client.settimeout(8)
             self.assertEqual(silent_client.recv(1), b"")
 
-    def test_assets_and_watchdog(self):
-        self.assertEqual(self.notify.recv(128), b"WATCHDOG=1")
+    def test_assets(self):
         status, headers, body = self.request("GET", "/apple-touch-icon.png")
         self.assertEqual(status, 200)
         self.assertEqual(body, (ROOT / "ui/apple-touch-icon.png").read_bytes())

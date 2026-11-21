@@ -28,7 +28,6 @@ import requests
 from tornado.escape import json_encode
 from tornado.template import Template
 from tornado.httpserver import HTTPServer
-from tornado.ioloop import PeriodicCallback
 from tornado.iostream import StreamClosedError
 from tornado.web import Application, RequestHandler
 
@@ -51,7 +50,6 @@ TEST_PDF = Path(os.environ.get("SCANSNAP_TEST_PDF", "/var/lib/scansnap/test/late
 SCAN_LOG = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
 SCAN_LOCK = Path("/var/lib/scansnap/scan.lock")
 SCAN_SCRIPT = Path(os.environ.get("SCANSNAP_SCAN_SCRIPT", str(ROOT / "scan.sh")))
-WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD", "")
 HOST = os.environ.get("SCANSNAP_WEB_HOST", "0.0.0.0")
 PORT = int(os.environ.get("SCANSNAP_WEB_PORT", "8080"))
 TLS_CERT = os.environ.get("SCANSNAP_TLS_CERT", "/etc/scansnap/tls/web.crt")
@@ -128,10 +126,10 @@ _scanner_cache: tuple[float, dict] | None = None
 _scanner_cache_lock = threading.Lock()
 
 
-def read_config() -> dict[str, str]:
+def read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
-        lines = CONFIG_FILE.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return values
     for line in lines:
@@ -145,6 +143,15 @@ def read_config() -> dict[str, str]:
             continue
         values[key.strip()] = " ".join(parsed)
     return values
+
+
+def read_config() -> dict[str, str]:
+    return read_env_file(CONFIG_FILE)
+
+
+WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD", "")
+if not WEB_PASSWORD:
+    WEB_PASSWORD = read_env_file(CONFIG_FILE.with_name("web.env")).get("SCANSNAP_WEB_PASSWORD", "")
 
 
 def public_config() -> dict:
@@ -568,15 +575,19 @@ def start_scan(kind: str) -> dict:
     return job_snapshot()
 
 
-def status_snapshot() -> dict:
+def scanbd_status() -> str:
     try:
-        service = subprocess.run(["systemctl", "is-active", "scanbd"], capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+        result = subprocess.run(["pgrep", "-x", "scanbd"], stdout=subprocess.DEVNULL, timeout=3, check=False)
     except (OSError, subprocess.TimeoutExpired):
-        service = "unknown"
+        return "unknown"
+    return {0: "active", 1: "inactive"}.get(result.returncode, "unknown")
+
+
+def status_snapshot() -> dict:
     return {
         "hostname": socket.gethostname(),
         "scanner": scanner_status(),
-        "scanbd": service or "unknown",
+        "scanbd": scanbd_status(),
         "job": job_snapshot(),
         "queue": queue_snapshot(),
     }
@@ -825,19 +836,6 @@ class WebServer(HTTPServer):
         self.active_connections -= 1
 
 
-def notify_systemd(message: bytes) -> None:
-    address = os.environ.get("NOTIFY_SOCKET")
-    if address:
-        if address.startswith("@"):
-            address = "\0" + address[1:]
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
-            notifier.setblocking(False)
-            try:
-                notifier.sendto(message, address)
-            except BlockingIOError:
-                pass
-
-
 async def main() -> None:
     if not WEB_PASSWORD:
         raise SystemExit("SCANSNAP_WEB_PASSWORD is missing. The web service cannot start.")
@@ -849,10 +847,6 @@ async def main() -> None:
         idle_connection_timeout=HEADER_TIMEOUT, body_timeout=HTTP_IO_TIMEOUT,
     )
     server.listen(PORT, address=HOST, backlog=MAX_CONNECTIONS)
-    notify_systemd(b"READY=1")
-    watchdog_usec = int(os.environ.get("WATCHDOG_USEC", "0"))
-    if watchdog_usec and int(os.environ.get("WATCHDOG_PID", os.getpid())) == os.getpid():
-        PeriodicCallback(lambda: notify_systemd(b"WATCHDOG=1"), watchdog_usec / 2000).start()
     print(f"ScanSnap Pi web server listening on https://{HOST}:{PORT}", flush=True)
     await asyncio.Event().wait()
 

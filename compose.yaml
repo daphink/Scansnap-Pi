@@ -1,0 +1,38 @@
+name: scansnap-pi
+
+services:
+  scansnap:
+    image: ${SCANSNAP_IMAGE:-scansnap-pi:local}
+    build: .
+    hostname: ${TLS_HOST:-scansnap-pi}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "8080:8080"
+    environment:
+      SCANNER_GID: ${SCANNER_GID:?Set SCANNER_GID to the scanner group ID on the Pi}
+      SCANSNAP_UID: ${SCANSNAP_UID:-}
+      SCANSNAP_GID: ${SCANSNAP_GID:-}
+      SANED_UID: ${SANED_UID:-}
+      SANED_GID: ${SANED_GID:-}
+      TLS_HOST: ${TLS_HOST:-scansnap-pi}
+    device_cgroup_rules:
+      - "c 189:* rw"
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /etc/scansnap:/etc/scansnap
+      - /var/lib/scansnap:/var/lib/scansnap
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/python3
+        - -c
+        - |
+          import json, ssl, urllib.request
+          with urllib.request.urlopen("https://127.0.0.1:8080/api/session", context=ssl._create_unverified_context(), timeout=4) as response:
+              assert "authenticated" in json.load(response)
+      interval: 20s
+      timeout: 6s
+      start_period: 20s
+      retries: 3

@@ -1,237 +1,194 @@
 #!/bin/bash
-# Auf dem Raspberry Pi (Raspberry Pi OS / Debian) mit sudo ausführen.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
+source deploy/docker-common.sh
 
-STATE_DIR=/var/lib/scansnap-install
-case "${1:-}" in
-  ""|--update|--check) ;;
-  *) echo "Verwendung: sudo bash deploy/install.sh [--update|--check]" >&2; exit 2 ;;
+mode=${1:-install}
+case "$#:$mode" in
+  0:install|1:--update|1:--check) ;;
+  *) echo "Usage: sudo bash deploy/install.sh [--check|--update]" >&2; exit 2 ;;
 esac
-if [ "$#" -gt 1 ] || [ "$EUID" -ne 0 ]; then
-  echo "Verwendung: sudo bash deploy/install.sh [--update|--check]" >&2
-  exit 2
+lock_deployment
+if [ -f "$data/scan.lock" ]; then
+  lock_scanner
+elif [ -e "$current" ] || [ -d "$data/queue" ]; then
+  fail "The existing scan lock is missing."
 fi
-
-SCAN_LOCK=/var/lib/scansnap/scan.lock
-if [ -n "${1:-}" ]; then
-  if [ ! -f "$STATE_DIR/initialized" ] || [ ! -f "$SCAN_LOCK" ]; then
-    echo "Keine vollständige ScanSnap-Installation gefunden. Zuerst deploy/install.sh auf dem Pi ausführen." >&2
-    exit 1
-  fi
+if [ "$mode" != install ]; then
+  [ -f "$current/.env" ] || fail "No managed Docker installation. Run sudo bash deploy/install.sh on the Pi."
 fi
-if [ -f "$SCAN_LOCK" ]; then
-  exec 9<"$SCAN_LOCK"
-  flock -n 9 || { echo "Einzug oder Update läuft. Bitte später erneut starten." >&2; exit 75; }
-  runuser -u scansnap -- /usr/bin/python3 -I - check-idle < scansnap/scan_queue.py
-fi
-if [ "${1:-}" = --check ]; then
-  echo "Update möglich. Scanner und Warteschlange sind frei."
+if [ "$mode" = --check ]; then
+  docker info >/dev/null
+  docker compose version >/dev/null
+  run_compose "$current" ps
+  echo "Docker and Compose are available. Scanner lock and queue are idle."
   exit 0
 fi
-
-PACKAGES=(sane-utils scanbd openbsd-inetd ocrmypdf tesseract-ocr-deu tesseract-ocr-eng poppler-utils python3-venv python3-pip)
-install -d -o root -g root -m 700 "$STATE_DIR"
-
-if [ ! -f "$STATE_DIR/initialized" ]; then
-  if systemctl is-enabled --quiet scanbd; then echo yes > "$STATE_DIR/scanbd-enabled"; else echo no > "$STATE_DIR/scanbd-enabled"; fi
-  if systemctl is-active --quiet scanbd; then echo yes > "$STATE_DIR/scanbd-active"; else echo no > "$STATE_DIR/scanbd-active"; fi
-  if systemctl is-enabled --quiet inetd.service; then echo yes > "$STATE_DIR/inetd-enabled"; else echo no > "$STATE_DIR/inetd-enabled"; fi
-  if systemctl is-active --quiet inetd.service; then echo yes > "$STATE_DIR/inetd-active"; else echo no > "$STATE_DIR/inetd-active"; fi
-  if getent passwd scansnap >/dev/null; then echo yes > "$STATE_DIR/scansnap-user-existed"; else echo no > "$STATE_DIR/scansnap-user-existed"; fi
-  if getent group scansnap >/dev/null; then echo yes > "$STATE_DIR/scansnap-group-existed"; else echo no > "$STATE_DIR/scansnap-group-existed"; fi
-  if getent passwd scansnap >/dev/null && id -Gn scansnap | tr ' ' '\n' | grep -Fxq scanner; then
-    echo yes > "$STATE_DIR/scansnap-was-in-scanner-group"
-  else
-    echo no > "$STATE_DIR/scansnap-was-in-scanner-group"
-  fi
-  : > "$STATE_DIR/new-packages"
-  touch "$STATE_DIR/initialized"
+[ -d /dev/bus/usb ] || fail "The USB device filesystem is missing."
+if systemctl is-active --quiet scanbd.service || systemctl is-active --quiet scansnap-web.service ||
+    systemctl is-active --quiet scansnap-worker.service; then
+  fail "A host scanner service is using this appliance. Stop it before installing the container."
 fi
 
-if [ ! -f "$STATE_DIR/inetd-state-recorded" ]; then
-  echo no > "$STATE_DIR/inetd-enabled"
-  echo no > "$STATE_DIR/inetd-active"
-  touch "$STATE_DIR/inetd-state-recorded"
-fi
-
-if [ ! -f "$STATE_DIR/packages-recorded" ]; then
-  for package in "${PACKAGES[@]}"; do
-    if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
-      printf '%s\n' "$package" >> "$STATE_DIR/new-packages"
+install -d -m 700 "$state" "$host" "$state/releases"
+if [ ! -d "$host/docker-before" ]; then
+  snapshot=$(mktemp -d "$host/.docker-before.XXXXXX")
+  for package in docker.io docker-cli docker-compose; do
+    if dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+      touch "$snapshot/$package"
     fi
   done
-  touch "$STATE_DIR/packages-recorded"
+  for unit in docker.service docker.socket; do
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then touch "$snapshot/$unit.enabled"; fi
+    if systemctl is-active --quiet "$unit"; then touch "$snapshot/$unit.active"; fi
+  done
+  mv -T "$snapshot" "$host/docker-before"
+fi
+packages=()
+if ! command -v dockerd >/dev/null; then packages+=(docker.io); fi
+if ! command -v docker >/dev/null; then packages+=(docker-cli); fi
+if ! docker compose version >/dev/null 2>&1; then packages+=(docker-compose); fi
+if (( ${#packages[@]} )); then
+  for package in "${packages[@]}"; do
+    if [ ! -e "$host/docker-before/$package" ]; then touch "$host/added-$package"; fi
+  done
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+fi
+systemctl enable --now docker.service
+for unit in docker.service docker.socket; do
+  if [ ! -e "$host/docker-before/$unit.enabled" ] && systemctl is-enabled --quiet "$unit"; then touch "$host/$unit.enabled-by-installer"; fi
+  if [ ! -e "$host/docker-before/$unit.active" ] && systemctl is-active --quiet "$unit"; then touch "$host/$unit.started-by-installer"; fi
+done
+docker info >/dev/null
+docker compose version >/dev/null
+if [ ! -e "$current" ] && [ ! -e "$pending" ] &&
+    [ -n "$(docker ps -aq --filter label=com.docker.compose.project=scansnap-pi)" ]; then
+  fail "An unmanaged Docker Compose project named scansnap-pi already exists."
 fi
 
-missing_packages=()
-for package in "${PACKAGES[@]}" util-linux; do
-  if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
-    missing_packages+=("$package")
+if [ ! -d "$host/udev-before" ]; then
+  snapshot=$(mktemp -d "$host/.udev-before.XXXXXX")
+  legacy=/var/lib/scansnap-install/udev-iX500.rules
+  if [ -e "$legacy.recorded" ]; then
+    if [ -e "$legacy.present" ]; then cp -a "$legacy" "$snapshot/rule"; fi
+  elif [ -e "$rule" ] || [ -L "$rule" ]; then
+    cp -a "$rule" "$snapshot/rule"
+  fi
+  mv -T "$snapshot" "$host/udev-before"
+fi
+if ! getent group scanner >/dev/null; then
+  touch "$host/created-scanner-group"
+  groupadd scanner
+fi
+scanner_gid=$(getent group scanner | cut -d: -f3)
+
+# Reuse the numeric identities associated with this persistent configuration.
+# Fresh containers have dedicated IDs unassigned to host users or groups.
+ids=$state/identities.env
+if [ ! -f "$ids" ]; then
+  temp=$(mktemp "$state/.identities.XXXXXX")
+  if [ -f "$current/.env" ]; then
+    for key in SCANSNAP_UID SCANSNAP_GID SANED_UID SANED_GID SCANNER_GID; do
+      value=$(sed -n "s/^$key=//p" "$current/.env")
+      [[ "$value" =~ ^[1-9][0-9]*$ ]] || fail "Invalid ID mapping in the active release: $key."
+      echo "$key=$value" >> "$temp"
+    done
+  else
+    if [ -s /etc/scansnap/config.env ] || [ -d "$data/queue" ]; then
+      fail "Existing scan data needs its original Docker identity mapping."
+    fi
+    id_number=62000
+    for name in SCANSNAP SANED; do
+      while getent passwd "$id_number" >/dev/null || getent group "$id_number" >/dev/null; do
+        ((id_number+=1))
+      done
+      echo "${name}_UID=$id_number" >> "$temp"
+      echo "${name}_GID=$id_number" >> "$temp"
+      ((id_number+=1))
+    done
+    echo "SCANNER_GID=$scanner_gid" >> "$temp"
+  fi
+  mv -T "$temp" "$ids"
+fi
+source "$ids"
+[ "$SCANNER_GID" = "$scanner_gid" ] || fail "Host scanner group ID differs from the saved identity mapping."
+if [ ! -f "$data/scan.lock" ]; then
+  install -d -m 2770 -o "$SCANSNAP_UID" -g "$SCANNER_GID" "$data"
+  install -m 660 -o "$SCANSNAP_UID" -g "$SCANNER_GID" /dev/null "$data/scan.lock"
+  lock_scanner
+fi
+if [ ! -d /etc/scansnap ]; then install -d -m 750 /etc/scansnap; fi
+if ! cmp -s deploy/99-scansnap-iX500.rules "$rule"; then
+  install -D -m 644 deploy/99-scansnap-iX500.rules "$rule"
+  apply_udev
+fi
+
+expect_scanner=no
+for vendor in /sys/bus/usb/devices/*/idVendor; do
+  [ -r "$vendor" ] || continue
+  if [ "$(<"$vendor")" = 04c5 ] && [ "$(<"${vendor%/*}/idProduct")" = 132b ]; then
+    expect_scanner=yes
+    break
   fi
 done
-if [ "${#missing_packages[@]}" -gt 0 ]; then
-  apt-get update
-  apt-get install -y "${missing_packages[@]}"
-fi
 
-if [ ! -f "$STATE_DIR/scanner-group-recorded" ]; then
-  if getent group scanner >/dev/null; then echo yes > "$STATE_DIR/scanner-group-existed"; else echo no > "$STATE_DIR/scanner-group-existed"; fi
-  touch "$STATE_DIR/scanner-group-recorded"
-fi
-
-backup_config() {
-  local path="$1" name="$2"
-  if [ ! -f "$STATE_DIR/$name.recorded" ]; then
-    if [ -e "$path" ] || [ -L "$path" ]; then
-      cp -a "$path" "$STATE_DIR/$name"
-      touch "$STATE_DIR/$name.present"
-    fi
-    touch "$STATE_DIR/$name.recorded"
+verify_release() {
+  local cid health
+  cid=$(run_compose "$1" ps -q scansnap) || return 1
+  [ -n "$cid" ] || { echo "Container did not start." >&2; return 1; }
+  for _ in {1..60}; do
+    health=$(docker inspect -f '{{.State.Health.Status}}' "$cid") || return 1
+    if [ "$health" = healthy ]; then break; fi
+    sleep 2
+  done
+  [ "$health" = healthy ] || { echo "Web health check failed." >&2; return 1; }
+  if [ "$expect_scanner" = yes ]; then
+    for _ in {1..3}; do
+      if docker exec "$cid" runuser -u scansnap -- timeout 12 scanimage -L | grep -F 'net:localhost:fujitsu:'; then return 0; fi
+      sleep 2
+    done
+    echo "The connected iX500 was not found through the container's scanbm proxy." >&2
+    return 1
   fi
 }
 
-getent group scanner >/dev/null || groupadd --system scanner
-getent group scansnap >/dev/null || groupadd --system scansnap
-if getent passwd scansnap >/dev/null; then
-  usermod -aG scanner scansnap
-else
-  useradd --system --gid scansnap --groups scanner --home-dir /var/lib/scansnap \
-    --no-create-home --shell /usr/sbin/nologin scansnap
-fi
-
-install -d -m 755 /opt/scansnap
-install -d -o scansnap -g scanner -m 2750 /etc/scansnap
-install -d -o scansnap -g scanner -m 2770 /var/lib/scansnap /var/lib/scansnap/test
-install -d -o scansnap -g scanner -m 2770 /var/lib/scansnap/queue
-touch /var/lib/scansnap/scan.lock
-chown scansnap:scanner /var/lib/scansnap/scan.lock
-chmod 660 /var/lib/scansnap/scan.lock
-python3 -m venv /opt/scansnap/venv
-/opt/scansnap/venv/bin/pip install -r requirements.txt
-install -m 755 scansnap/scan.sh /opt/scansnap/scan.sh
-install -m 755 scansnap/scan-button.sh /opt/scansnap/scan-button.sh
-install -m 644 scansnap/process.py scansnap/web.py scansnap/scan_queue.py /opt/scansnap/
-install -m 644 VERSION /opt/scansnap/VERSION
-backup_config /usr/local/sbin/scansnap-reset scansnap-reset-helper
-backup_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers
-install -d -o root -g root -m 755 /usr/local/sbin /etc/sudoers.d
-install -o root -g root -m 755 deploy/scansnap-reset.py /usr/local/sbin/scansnap-reset
-install -o root -g root -m 440 deploy/scansnap-reset.sudoers /etc/sudoers.d/scansnap-reset
-visudo -cf /etc/sudoers.d/scansnap-reset
-install -d -m 755 /opt/scansnap/ui /opt/scansnap/ui/locales
-install -m 644 ui/locales/*.json /opt/scansnap/ui/locales/
-install -m 644 ui/index.html /opt/scansnap/ui/index.html
-install -m 644 ui/app.js /opt/scansnap/ui/app.js
-install -m 644 ui/favicon.svg /opt/scansnap/ui/favicon.svg
-install -m 644 ui/apple-touch-icon.png /opt/scansnap/ui/apple-touch-icon.png
-[ -f /etc/scansnap/config.env ] || install -o scansnap -g scanner -m 640 deploy/config.env.example /etc/scansnap/config.env
-chown scansnap:scanner /etc/scansnap/config.env
-chmod 640 /etc/scansnap/config.env
-
-if [ ! -f /etc/scansnap/web.env ]; then
-  printf 'SCANSNAP_WEB_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(24))')" > /etc/scansnap/web.env
-fi
-chown root:scansnap /etc/scansnap/web.env
-chmod 640 /etc/scansnap/web.env
-
-TLS_DIR=/etc/scansnap/tls
-TLS_CERT="$TLS_DIR/web.crt"
-TLS_KEY="$TLS_DIR/web.key"
-install -d -o root -g scansnap -m 750 "$TLS_DIR"
-if [ ! -e "$TLS_CERT" ] && [ ! -e "$TLS_KEY" ]; then
-  command -v openssl >/dev/null || { echo "FEHLER: openssl wird zum Erzeugen des HTTPS-Zertifikats benötigt." >&2; exit 1; }
-  TLS_HOST="$(hostname)"
-  TLS_IP="$(hostname -I | awk '{print $1}')"
-  [ -n "$TLS_IP" ] || TLS_IP=127.0.0.1
-  TLS_TMP="$(mktemp -d "$TLS_DIR/.generate.XXXXXX")"
-  trap 'rm -rf "$TLS_TMP"' EXIT
-  openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
-    -keyout "$TLS_TMP/web.key" -out "$TLS_TMP/web.crt" \
-    -subj "/CN=$TLS_HOST" \
-    -addext "subjectAltName=DNS:$TLS_HOST,DNS:$TLS_HOST.local,IP:$TLS_IP"
-  install -o root -g scansnap -m 640 "$TLS_TMP/web.key" "$TLS_KEY"
-  install -o root -g scansnap -m 640 "$TLS_TMP/web.crt" "$TLS_CERT"
-  rm -rf "$TLS_TMP"
-  trap - EXIT
-  touch "$STATE_DIR/tls-certificate-generated"
-elif [ ! -s "$TLS_CERT" ] || [ ! -s "$TLS_KEY" ]; then
-  echo "FEHLER: HTTPS-Zertifikat und Schlüssel müssen gemeinsam vorhanden sein: $TLS_DIR" >&2
-  exit 1
-fi
-chown root:scansnap "$TLS_CERT" "$TLS_KEY"
-chmod 640 "$TLS_CERT" "$TLS_KEY"
-
-# scanbd: Button -> scan.sh
-if [ ! -f "$STATE_DIR/scanbd-sane-dir.recorded" ]; then
-  if [ -d /etc/scanbd/sane.d ]; then echo yes > "$STATE_DIR/scanbd-sane-dir-existed"; else echo no > "$STATE_DIR/scanbd-sane-dir-existed"; fi
-  touch "$STATE_DIR/scanbd-sane-dir.recorded"
-fi
-backup_config /etc/scanbd/scanbd.conf scanbd.conf
-backup_config /etc/scanbd/dll.conf scanbd-dll.conf
-backup_config /etc/scanbd/sane.d/dll.conf sane-dll.conf
-backup_config /etc/scanbd/sane.d/fujitsu.conf fujitsu.conf
-backup_config /etc/sane.d/dll.conf sane-global-dll.conf
-backup_config /etc/sane.d/net.conf sane-net.conf
-backup_config /etc/inetd.conf inetd.conf
-backup_config /etc/udev/rules.d/99-scansnap-iX500.rules udev-iX500.rules
-
-for name in sane-dll.conf fujitsu.conf; do
-  if [ -f "$STATE_DIR/$name.recorded" ]; then
-    case "$name" in
-      sane-dll.conf) target=/etc/scanbd/sane.d/dll.conf ;;
-      fujitsu.conf) target=/etc/scanbd/sane.d/fujitsu.conf ;;
-    esac
-    rm -f "$target"
-    if [ -e "$STATE_DIR/$name.present" ]; then
-      install -d /etc/scanbd/sane.d
-      cp -a "$STATE_DIR/$name" "$target"
-    fi
+if [ -L "$pending" ]; then
+  echo "Recovering an interrupted deployment …" >&2
+  if [ -e "$current" ]; then
+    run_compose "$current" up -d --no-build
+    verify_release "$current"
+  else
+    run_compose "$pending" down
   fi
-done
-
-install -m 644 deploy/scanbd.conf /etc/scanbd/scanbd.conf
-printf 'fujitsu\n' > /etc/scanbd/dll.conf
-
-printf 'net\n' > /etc/sane.d/dll.conf
-if ! grep -Eq '^[[:space:]]*connect_timeout[[:space:]]*=' /etc/sane.d/net.conf; then
-  printf '\nconnect_timeout = 3\n' >> /etc/sane.d/net.conf
+  rm -f "$pending"
 fi
-if ! grep -Eq '^[[:space:]]*localhost([[:space:]]|$)' /etc/sane.d/net.conf; then
-  printf '\nlocalhost\n' >> /etc/sane.d/net.conf
-fi
-install -m 644 deploy/99-scansnap-iX500.rules /etc/udev/rules.d/99-scansnap-iX500.rules
-if grep -Eq '^[[:space:]]*sane-port[[:space:]]' /etc/inetd.conf; then
-  sed -i -E 's|^[[:space:]]*sane-port[[:space:]].*|sane-port stream tcp nowait saned:saned /usr/sbin/scanbm scanbm|' /etc/inetd.conf
-else
-  printf '\nsane-port stream tcp nowait saned:saned /usr/sbin/scanbm scanbm\n' >> /etc/inetd.conf
-fi
-udevadm control --reload-rules
-udevadm trigger --subsystem-match=usb --attr-match=idVendor=04c5 --attr-match=idProduct=132b
-
-install -m 644 deploy/scansnap-web.service /etc/systemd/system/scansnap-web.service
-install -m 644 deploy/scansnap-worker.service /etc/systemd/system/scansnap-worker.service
-systemctl daemon-reload
-systemctl enable scansnap-worker.service
-systemctl restart scansnap-worker.service
-systemctl enable inetd.service
-systemctl enable scanbd.service scansnap-web.service
-systemctl stop scansnap-web.service >/dev/null 2>&1 || true
-systemctl stop inetd.service >/dev/null 2>&1 || true
-systemctl stop scanbd.service >/dev/null 2>&1 || true
-systemctl start scanbd.service
-if ! pgrep -x scanbd >/dev/null; then
-  systemctl start inetd.service
-  systemctl start scansnap-web.service
-  echo "FEHLER: scanbd wurde nicht gestartet; Dienste wurden zur Diagnose wieder aktiviert." >&2
-  exit 1
-fi
-systemctl start inetd.service
-systemctl start scansnap-web.service
-for service in scansnap-web scansnap-worker scanbd inetd; do
-  systemctl is-active --quiet "$service" || { echo "Dienst $service ist nicht aktiv." >&2; exit 1; }
-done
-WEB_HOST="$(hostname -I | awk '{print $1}')"
-echo "Fertig. Weboberfläche: https://${WEB_HOST:-$(hostname).local}:8080"
-echo "Das selbstsignierte HTTPS-Zertifikat kann beim ersten Aufruf eine Browserwarnung anzeigen."
-echo "Das Web-Passwort lässt sich auf dem Pi mit sudo cat /etc/scansnap/web.env anzeigen."
+release=$(mktemp -d "$state/releases/$(date +%Y%m%d-%H%M%S)-XXXXXX")
+image="scansnap-pi:$(basename "$release")"
+install -m 600 compose.yaml "$release/compose.yaml"
+cp "$ids" "$release/.env"
+echo "SCANSNAP_IMAGE=$image" >> "$release/.env"
+echo "TLS_HOST=$(hostname)" >> "$release/.env"
+run_compose "$release" config --quiet
+docker build -t "$image" .
+set_release "$release" "$pending"
+recover() {
+  local rc=$?
+  trap - EXIT
+  [ "$rc" -ne 0 ] || return 0
+  if [ -e "$current" ]; then
+    echo "Switch failed. Restoring previous Docker release …" >&2
+    if run_compose "$current" up -d --no-build && verify_release "$current"; then rm -f "$pending"; fi
+  elif run_compose "$pending" down; then
+    rm -f "$pending"
+  fi
+  exit "$rc"
+}
+trap recover EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+run_compose "$release" up -d --no-build
+verify_release "$release"
+mv -Tf "$pending" "$current"
+echo "ScanSnap container is healthy. Active deployment: $current"

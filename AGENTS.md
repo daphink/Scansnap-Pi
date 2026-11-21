@@ -1,21 +1,22 @@
 # Agent Guide
 
 ## Project
-ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. A button or the authenticated web UI starts the same scan pipeline: `scanbd` -> `scansnap/scan.sh` -> OCR/PDF processing -> optional Nextcloud WebDAV upload.
+ScanSnap Pi runs in a Docker Compose container on Raspberry Pi OS/Debian with a USB-connected Fujitsu ScanSnap iX500. The scanner button and authenticated web UI start the same scan pipeline: `scanbd` -> `scansnap/scan.sh` -> OCR/PDF processing -> optional Nextcloud WebDAV upload.
 
 ## Pi access
 - For updates from this checkout, use `bash deploy/update.sh`. Use `bash deploy/update.sh --check` to verify readiness. The updater transfers the working copies of Git-tracked runtime files, checks the queue, and holds the scan lock on the Pi.
+- The updater manages Docker releases and attempts to restore the previous release on a failed update. Configuration, credentials, queue and scan lock use persistent host bind mounts.
 - From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
-- The web UI is at `https://scansnap-pi:8080/`; installed application files are under `/opt/scansnap`.
+- The web UI is at `https://scansnap-pi:8080/`; application files are under `/opt/scansnap` inside the container.
 - Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
-- Before restarting services or deploying, check `/var/lib/scansnap/scan.lock` using `sudo -n flock -n /var/lib/scansnap/scan.lock -c true`. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
+- Before restarting the container or deploying, check `/var/lib/scansnap/scan.lock` using `sudo -n flock -n /var/lib/scansnap/scan.lock -c true`. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
 
 ## Scanner architecture
 - Use SANE's built-in `fujitsu` backend; this project does not need a proprietary driver or firmware file.
 - `scanbd` opens the scanner directly using `/etc/scanbd/dll.conf`. Keep it on `fujitsu`.
 - Local SANE clients, including the web service, must use the `net` backend with `localhost`; Debian's `scanbm` proxy on `inetd` releases the scanner while a client scans. Do not bypass this with direct USB access from the web app.
-- The iX500 USB rule is deliberately limited to vendor/product ID `04c5:132b` and group `scanner`.
-- `scanbd` runs as Debian's `saned` account; the web service runs as `scansnap`. Both need the `scanner` group for the shared device/lock workflow.
+- The host udev rule is limited to the iX500 USB ID `04c5:132b` and group `scanner`. Preserve the host scanner GID inside the container. Compose mounts `/dev/bus/usb` and permits USB character devices with major 189 so re-enumerated nodes are visible.
+- Inside the container, `scanbd` uses Debian’s `saned` account and the web service uses `scansnap`. Both need the `scanner` group for the shared device/lock workflow.
 
 ## Configuration and secrets
 - Runtime configuration is `/etc/scansnap/config.env`; web authentication is `/etc/scansnap/web.env`. Never commit, log, or print their contents or passwords.
@@ -33,24 +34,24 @@ ScanSnap Pi is a Raspberry Pi OS/Debian appliance for a Fujitsu ScanSnap iX500. 
 ## Scan safety
 - Button scans and web scans share `/opt/scansnap/scan.sh` and its `flock` lock. Keep test scans on the no-upload path.
 - A physical scan feeds paper. Do not start a test or upload scan unless the user has asked for it and confirmed paper is ready.
-- Keep scan temporary files under the `scansnap-pi-scan.*` prefix so uninstall only removes this application's leftovers.
+- Keep scan temporary files under the `scansnap-pi-scan.*` prefix.
 
 ## Installer lifecycle
-- `deploy/install.sh` records original service/config state and package provenance before changing the Pi. Preserve this backup bookkeeping when adding installation steps.
-- `deploy/uninstall.sh` restores backed-up SANE, inetd, udev, and service state. Package purging is opt-in; do not invoke uninstall or `--purge-packages` without an explicit user request.
-- Use `sudo bash deploy/install.sh` and `sudo bash deploy/uninstall.sh` because synced filesystems may not preserve executable bits.
+- Use `sudo bash deploy/install.sh` on the Pi for installation. Keep host USB configuration, package provenance and Docker release bookkeeping under `/var/lib/scansnap-install`. Preserve these records across upgrades.
+- Use `sudo bash deploy/uninstall.sh` only when the user explicitly requests removal. Keep purge of application data and packages opt-in.
 - Update `README.md` when installation behavior, ports, services, tests, or hardware status changes. Do not claim a scan works unless a real scan completes.
 
 ## Validation
 Run focused checks after edits:
 
 ```sh
-python3 -m py_compile scansnap/web.py scansnap/process.py
-bash -n deploy/install.sh deploy/uninstall.sh scansnap/scan.sh
+python3 -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py docker/usb-monitor.py
+for file in deploy/*.sh docker/*.sh scansnap/*.sh tests/*.sh; do bash -n "$file" || exit 1; done
+python3 -m unittest discover -s tests -v
 git diff --check
 ```
 
-On the Pi, use `scanimage -L` as `scansnap` to verify the `net:localhost:fujitsu:...` path and inspect `systemctl status scansnap-web scanbd inetd`. Only run paper-feed tests with user confirmation and report hardware results separately from local UI tests.
+On the Pi, inspect Docker health and use `sudo -n docker exec scansnap-pi-scansnap-1 runuser -u scansnap -- scanimage -L` to verify the `net:localhost:fujitsu:...` path. `tests/docker-smoke.sh IMAGE` validates a built image using synthetic input and temporary storage. Only run paper-feed tests with user confirmation and report hardware results separately from local UI tests.
 
 ## Agent skills
 

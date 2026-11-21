@@ -1,176 +1,122 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+source deploy/docker-common.sh
 
-PURGE_PACKAGES=no
-ASSUME_YES=no
+confirm=yes
+purge_data=no
+purge_packages=no
 for arg in "$@"; do
   case "$arg" in
-    --purge-packages) PURGE_PACKAGES=yes ;;
-    --yes|-y) ASSUME_YES=yes ;;
-    --help|-h)
-      echo "Usage: sudo deploy/uninstall.sh [--purge-packages] [--yes]"
-      exit 0
-      ;;
-    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    --yes|-y) confirm=no ;;
+    --purge-data) purge_data=yes ;;
+    --purge-packages) purge_packages=yes ;;
+    -h|--help) echo "Usage: sudo bash deploy/uninstall.sh [--yes] [--purge-data] [--purge-packages]"; exit 0 ;;
+    *) fail "Unknown option: $arg" ;;
   esac
 done
-
-if [ "$EUID" -ne 0 ]; then
-  echo "Bitte mit sudo ausführen." >&2
-  exit 1
-fi
-
-cat <<'EOF'
-This removes ScanSnap Pi services, application files, saved credentials,
-local test scans, and the dedicated service account when it was created here.
-Original scanbd configuration and service state are restored when backups exist.
-EOF
-if [ "$PURGE_PACKAGES" = yes ]; then
-  echo "Packages newly installed by setup will also be purged where possible."
-else
-  echo "System packages are kept because they may be used by other applications."
-fi
-
-if [ "$ASSUME_YES" != yes ]; then
+lock_deployment
+[ -d "$host" ] || fail "No managed Docker installation found."
+if [ -f "$data/scan.lock" ]; then lock_scanner; elif [ -e "$current" ]; then fail "Scan lock is missing."; fi
+echo "This stops and removes the ScanSnap container and restores the previous host USB rule."
+if [ "$purge_data" = yes ]; then echo "Credentials, queued documents, scan history and test PDF will be deleted."
+else echo "Credentials, queue, scan history and test PDF are kept."; fi
+if [ "$confirm" = yes ]; then
   read -r -p "Continue? [y/N] " answer
-  case "$answer" in
-    y|Y|yes|YES) ;;
-    *) echo "Abgebrochen."; exit 0 ;;
-  esac
+  [[ "$answer" =~ ^[yY]([eE][sS])?$ ]] || exit 0
 fi
 
-STATE_DIR=/var/lib/scansnap-install
-read_state() {
-  if [ -f "$STATE_DIR/$1" ]; then cat "$STATE_DIR/$1"; else printf '%s' "$2"; fi
-}
-
-SCANBD_ENABLED="$(read_state scanbd-enabled unknown)"
-SCANBD_ACTIVE="$(read_state scanbd-active unknown)"
-INETD_ENABLED="$(read_state inetd-enabled unknown)"
-INETD_ACTIVE="$(read_state inetd-active unknown)"
-SCAN_USER_EXISTED="$(read_state scansnap-user-existed unknown)"
-SCAN_GROUP_EXISTED="$(read_state scansnap-group-existed unknown)"
-SCANNER_GROUP_EXISTED="$(read_state scanner-group-existed unknown)"
-SCANSNAP_WAS_IN_SCANNER="$(read_state scansnap-was-in-scanner-group unknown)"
-SCANBD_SANE_DIR_EXISTED="$(read_state scanbd-sane-dir-existed unknown)"
-NEW_PACKAGES=()
-if [ -f "$STATE_DIR/new-packages" ]; then
-  mapfile -t NEW_PACKAGES < "$STATE_DIR/new-packages"
-fi
-
-if [ "$SCAN_USER_EXISTED" = unknown ]; then
-  user_entry="$(getent passwd scansnap || true)"
-  if [ -n "$user_entry" ] && [ "$(printf '%s' "$user_entry" | cut -d: -f6)" = /var/lib/scansnap ] \
-    && [ "$(printf '%s' "$user_entry" | cut -d: -f7)" = /usr/sbin/nologin ]; then
-    SCAN_USER_EXISTED=no
-  fi
-fi
-
-systemctl disable --now scansnap-web.service >/dev/null 2>&1 || true
-systemctl disable --now scansnap-worker.service >/dev/null 2>&1 || true
-systemctl stop scanbd.service >/dev/null 2>&1 || true
-if [ "$INETD_ENABLED" != unknown ] || [ "$INETD_ACTIVE" != unknown ]; then
-  systemctl stop inetd.service >/dev/null 2>&1 || true
-fi
-rm -f /etc/systemd/system/scansnap-web.service
-rm -f /etc/systemd/system/scansnap-worker.service
-systemctl daemon-reload
-
-restore_config() {
-  local target="$1" name="$2"
-  rm -f "$target"
-  if [ -f "$STATE_DIR/$name.recorded" ]; then
-    if [ -e "$STATE_DIR/$name.present" ]; then
-      install -d "$(dirname "$target")"
-      cp -a "$STATE_DIR/$name" "$target"
+packages=()
+if [ "$purge_packages" = yes ]; then
+  for package in docker.io docker-cli docker-compose; do
+    if [ -e "$host/added-$package" ] && dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+      packages+=("$package")
     fi
-  elif [ "${3:-no}" = yes ]; then
-    rm -f "$target"
-  fi
-}
-
-restore_config /etc/scanbd/scanbd.conf scanbd.conf yes
-restore_config /usr/local/sbin/scansnap-reset scansnap-reset-helper yes
-restore_config /etc/sudoers.d/scansnap-reset scansnap-reset-sudoers yes
-restore_config /etc/scanbd/dll.conf scanbd-dll.conf
-restore_config /etc/scanbd/sane.d/dll.conf sane-dll.conf yes
-restore_config /etc/scanbd/sane.d/fujitsu.conf fujitsu.conf
-restore_config /etc/sane.d/dll.conf sane-global-dll.conf
-restore_config /etc/sane.d/net.conf sane-net.conf
-restore_config /etc/inetd.conf inetd.conf
-restore_config /etc/udev/rules.d/99-scansnap-iX500.rules udev-iX500.rules
-if [ "$SCANBD_SANE_DIR_EXISTED" = no ]; then
-  rmdir /etc/scanbd/sane.d 2>/dev/null || true
-fi
-udevadm control --reload-rules 2>/dev/null || true
-udevadm trigger --subsystem-match=usb --attr-match=idVendor=04c5 --attr-match=idProduct=132b 2>/dev/null || true
-
-rm -rf /opt/scansnap
-rm -rf /var/tmp/scansnap-pi-scan.*
-rm -rf /var/lib/scansnap/queue
-if [ -f "$STATE_DIR/tls-certificate-generated" ]; then
-  rm -f /etc/scansnap/tls/web.crt /etc/scansnap/tls/web.key
-  rmdir /etc/scansnap/tls 2>/dev/null || true
-fi
-rm -f /etc/scansnap/config.env /etc/scansnap/web.env
-rmdir /etc/scansnap 2>/dev/null || true
-if [ "$SCAN_USER_EXISTED" = no ]; then
-  userdel scansnap 2>/dev/null || true
-  rm -rf /var/lib/scansnap
-elif [ "$SCAN_USER_EXISTED" = yes ]; then
-  rm -f /var/lib/scansnap/scan.lock
-  rm -rf /var/lib/scansnap/test
-  rmdir /var/lib/scansnap 2>/dev/null || true
-  if [ "$SCANSNAP_WAS_IN_SCANNER" = no ]; then
-    gpasswd -d scansnap scanner >/dev/null 2>&1 || true
-  fi
-else
-  rm -f /var/lib/scansnap/scan.lock
-  rm -rf /var/lib/scansnap/test
-  rmdir /var/lib/scansnap 2>/dev/null || true
-fi
-
-if [ "$SCAN_GROUP_EXISTED" = no ]; then
-  groupdel scansnap 2>/dev/null || true
-fi
-if [ "$SCANNER_GROUP_EXISTED" = no ]; then
-  scanner_group="$(getent group scanner || true)"
-  scanner_gid="$(printf '%s' "$scanner_group" | cut -d: -f3)"
-  scanner_members="$(printf '%s' "$scanner_group" | cut -d: -f4)"
-  if [ -n "$scanner_gid" ] && [ -z "$scanner_members" ] \
-    && ! getent passwd | awk -F: -v gid="$scanner_gid" '$4 == gid { found=1 } END { exit !found }'; then
-    groupdel scanner 2>/dev/null || true
+  done
+  if (( ${#packages[@]} )); then
+    simulation=$(LC_ALL=C apt-get -s -o APT::Get::AutomaticRemove=false purge "${packages[@]}")
+    while read -r package; do
+      case " ${packages[*]} " in
+        *" ${package%%:*} "*) ;;
+        *) fail "Package removal would also remove $package. Keep Docker packages on this host." ;;
+      esac
+    done < <(awk '$1 == "Purg" || $1 == "Remv" {print $2}' <<< "$simulation")
   fi
 fi
 
-if [ "$SCANBD_ENABLED" = yes ]; then
-  systemctl enable scanbd.service >/dev/null 2>&1 || true
-elif [ "$SCANBD_ENABLED" = no ] || [ "$SCANBD_ENABLED" = unknown ]; then
-  systemctl disable scanbd.service >/dev/null 2>&1 || true
+# Operate on the Compose project's own scanner service. The engine and its
+# socket can be restored to their previous state only if no other container uses them.
+foreign=yes
+if docker info >/dev/null 2>&1; then
+  foreign=no
+  managed=""
+  for dir in "$pending" "$current"; do
+    if [ -f "$dir/.env" ]; then managed+="$(run_compose "$dir" ps --all -q scansnap)"$'\n'; fi
+  done
+  all=$(docker ps -aq --no-trunc)
+  for cid in $all; do
+    if ! grep -Fxq "$cid" <<< "$managed"; then foreign=yes; break; fi
+  done
 fi
-if [ "$SCANBD_ACTIVE" = yes ]; then
-  systemctl start scanbd.service >/dev/null 2>&1 || true
-else
-  systemctl stop scanbd.service >/dev/null 2>&1 || true
+if (( ${#packages[@]} )) && [ "$foreign" = yes ]; then
+  fail "Cannot verify exclusive Docker use. Keep Docker packages on this host."
 fi
-if [ "$INETD_ENABLED" = yes ]; then
-  systemctl enable inetd.service >/dev/null 2>&1 || true
-elif [ "$INETD_ENABLED" = no ]; then
-  systemctl disable inetd.service >/dev/null 2>&1 || true
-fi
-if [ "$INETD_ACTIVE" = yes ]; then
-  systemctl start inetd.service >/dev/null 2>&1 || true
-elif [ "$INETD_ACTIVE" = no ]; then
-  systemctl stop inetd.service >/dev/null 2>&1 || true
-fi
+if [ -f "$pending/.env" ]; then run_compose "$pending" down; fi
+if [ -f "$current/.env" ]; then run_compose "$current" down; fi
+rm -f "$pending" "$current"
 
-if [ "$PURGE_PACKAGES" = yes ]; then
-  if [ "${#NEW_PACKAGES[@]}" -gt 0 ]; then
-    apt-get purge -y "${NEW_PACKAGES[@]}"
+for record in "$state"/releases/*/.env; do
+  [ -f "$record" ] || continue
+  dir=${record%/.env}
+  image="scansnap-pi:${dir##*/}"
+  if grep -Fxq "SCANSNAP_IMAGE=$image" "$record" && docker image inspect "$image" >/dev/null 2>&1; then
+    docker image rm "$image" || echo "Retaining image in use: $image" >&2
+  fi
+  rm -f "$dir/.env" "$dir/compose.yaml"
+  # Some old releases also contain a user backup. Keep those directories.
+  rmdir "$dir" 2>/dev/null || true
+done
+if [ -d "$host/udev-before" ]; then
+  if [ -e "$host/udev-before/rule" ] || [ -L "$host/udev-before/rule" ]; then
+    cp -a --remove-destination "$host/udev-before/rule" "$rule"
   else
-    echo "Keine zuvor nicht installierten Paketnamen erfasst; keine Pakete entfernt."
+    rm -f "$rule"
+  fi
+  apply_udev
+  rm -rf "$host/udev-before"
+fi
+if [ "$purge_data" = yes ]; then
+  rm -f /etc/scansnap/{config.env,web.env} /etc/scansnap/tls/{web.key,web.crt}
+  rm -f "$data"/{scan.lock,scan.pid,scan.log} "$data/test/latest.pdf" "$data/queue/worker.lock"
+  rm -rf "$data"/queue/scansnap-pi-scan.*
+  for dir in /etc/scansnap/tls /etc/scansnap "$data/test" "$data/queue" "$data"; do
+    rmdir "$dir" 2>/dev/null || true
+  done
+  rm -f "$state/identities.env"
+  if [ -f "$host/created-scanner-group" ] && getent group scanner >/dev/null; then
+    group=$(getent group scanner)
+    if [ -z "${group##*:}" ] && ! getent passwd | awk -F: -v gid="$(cut -d: -f3 <<< "$group")" '$4 == gid { used=1 } END { exit !used }'; then
+      groupdel scanner
+      rm -f "$host/created-scanner-group"
+    fi
   fi
 fi
-
-rm -rf "$STATE_DIR"
-echo "ScanSnap Pi wurde entfernt."
+if [ "$foreign" = no ]; then
+  # Stop the socket first so subsequent activation cannot restart the service.
+  for unit in docker.socket docker.service; do
+    if [ -e "$host/$unit.enabled-by-installer" ]; then
+      systemctl disable "$unit"
+      rm -f "$host/$unit.enabled-by-installer"
+    fi
+    if [ -e "$host/$unit.started-by-installer" ]; then
+      systemctl stop "$unit"
+      rm -f "$host/$unit.started-by-installer"
+    fi
+  done
+fi
+if (( ${#packages[@]} )); then
+  apt-get -o APT::Get::AutomaticRemove=false purge -y "${packages[@]}"
+  for package in "${packages[@]}"; do rm -f "$host/added-$package"; done
+fi
+echo "ScanSnap container removed."
