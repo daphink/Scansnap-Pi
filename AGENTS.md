@@ -4,12 +4,12 @@
 ScanSnap Pi runs in a Docker Compose container on Raspberry Pi OS/Debian with a USB-connected Fujitsu ScanSnap iX500. The scanner button and authenticated web UI start the same scan pipeline: `scanbd` -> `scansnap/scan.sh` -> OCR/PDF processing -> optional Nextcloud WebDAV upload.
 
 ## Pi access
-- For updates from this checkout, use `bash deploy/update.sh`. Use `bash deploy/update.sh --check` to verify readiness. The updater transfers the working copies of Git-tracked runtime files, checks the queue, and holds the scan lock on the Pi.
+- For managed development deployments from this checkout, use `bash deploy/update.sh`. Use `bash deploy/update.sh --check` to verify readiness. The updater transfers the working copies of Git-tracked runtime files, checks the queue, and holds the scan lock on the Pi.
 - The updater manages Docker releases and attempts to restore the previous release on a failed update. Configuration, credentials, queue and scan lock use persistent host bind mounts.
 - From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
 - The web UI is at `https://scansnap-pi:8080/`; application files are under `/opt/scansnap` inside the container.
 - Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
-- Before restarting the container or deploying, check `/var/lib/scansnap/scan.lock` using `sudo -n flock -n /var/lib/scansnap/scan.lock -c true`. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
+- Before restarting the container or deploying, use `sudo -n flock -n <host-scan-lock> -c true` and check that the queue is idle. The host lock is `data/scan.lock` under the standalone Compose project or `/var/lib/scansnap/scan.lock` for a managed development deployment. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
 
 ## Scanner architecture
 - Use SANE's built-in `fujitsu` backend; this project does not need a proprietary driver or firmware file.
@@ -19,7 +19,7 @@ ScanSnap Pi runs in a Docker Compose container on Raspberry Pi OS/Debian with a 
 - Inside the container, `scanbd` uses Debian’s `saned` account and the web service uses `scansnap`. Both need the `scanner` group for the shared device/lock workflow.
 
 ## Configuration and secrets
-- Runtime configuration is `/etc/scansnap/config.env`; web authentication is `/etc/scansnap/web.env`. Never commit, log, or print their contents or passwords.
+- Inside the container, runtime configuration is `/etc/scansnap/config.env` and web authentication is `/etc/scansnap/web.env`. Never commit, log, or print their contents or passwords.
 - `scansnap/web.py` owns the authenticated API and serves `/opt/scansnap/ui/index.html` plus `/app.js`. Keep its Content-Security-Policy aligned with CDN/import-map changes.
 - `ui/app.js` is the React/HTM application, loaded from the Tailwind CDN and ESM CDN. Keep the UI's single Geist font family and test saved settings/API flows when changing it.
 - OCR text is sent to an LLM only when explicitly configured with `LLM_URL`; preserve that opt-in behavior.
@@ -37,8 +37,8 @@ ScanSnap Pi runs in a Docker Compose container on Raspberry Pi OS/Debian with a 
 - Keep scan temporary files under the `scansnap-pi-scan.*` prefix.
 
 ## Installer lifecycle
-- Use `sudo bash deploy/install.sh` on the Pi for installation. Keep host USB configuration, package provenance and Docker release bookkeeping under `/var/lib/scansnap-install`. Preserve these records across upgrades.
-- Use `sudo bash deploy/uninstall.sh` only when the user explicitly requests removal. Keep purge of application data and packages opt-in.
+- Install published releases with the standalone Compose file as documented in `README.md`. Use `sudo bash deploy/install.sh --build` for managed development deployments. Keep managed host USB configuration, package provenance and Docker release bookkeeping under `/var/lib/scansnap-install`. Preserve these records across upgrades.
+- Use `sudo bash deploy/uninstall.sh` only for a managed development deployment and when the user explicitly requests removal. Keep purge of application data and packages opt-in.
 - Update `README.md` when installation behavior, ports, services, tests, or hardware status changes. Do not claim a scan works unless a real scan completes.
 
 ## Validation

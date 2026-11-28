@@ -36,4 +36,6 @@ RUN chmod 755 /opt/scansnap ui ui/locales /usr/local/lib/scansnap \
     && printf '127.0.0.1:sane-port stream tcp nowait saned:scanner /usr/sbin/scanbm scanbm\n' > /etc/inetd.conf
 
 EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=6s --start-period=20s --retries=3 \
+    CMD ["/usr/bin/python3", "-c", "import json, ssl, urllib.request; response = urllib.request.urlopen('https://127.0.0.1:8080/api/session', context=ssl._create_unverified_context(), timeout=4); assert 'authenticated' in json.load(response)"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/sbin/scansnap-entrypoint"]

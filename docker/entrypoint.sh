@@ -20,18 +20,21 @@ usermod -aG scanner saned
 as_app=(setpriv --reuid=scansnap --regid=scanner --groups=scansnap,scanner)
 config=/etc/scansnap
 data=/var/lib/scansnap
-# Initialize credentials only on the first start with an empty config mount.
-if [ -z "$(ls -A "$config")" ]; then
-  install -o scansnap -g scanner -m 640 /opt/scansnap/config.env.example "$config/config.env"
-  install -d -m 750 -o root -g scansnap "$config/tls"
-  (umask 077; printf 'SCANSNAP_WEB_PASSWORD=%s\n' "$(openssl rand -hex 24)" > "$config/web.env")
-  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=${TLS_HOST:-scansnap-pi}" \
-    -addext "subjectAltName=DNS:${TLS_HOST:-scansnap-pi},DNS:${TLS_HOST:-scansnap-pi}.local" \
-    -keyout "$config/tls/web.key" -out "$config/tls/web.crt"
-  chown root:scansnap "$config/web.env" "$config/tls/"web.{crt,key}
-  chmod 640 "$config/web.env" "$config/tls/"web.{crt,key}
+# Existing web credentials are loaded by the web service. New installations set them there.
+if [ ! -e "$config/config.env" ]; then
   chown scansnap:scanner "$config"
   chmod 2750 "$config"
+  install -o scansnap -g scanner -m 640 /opt/scansnap/config.env.example "$config/config.env"
+fi
+if [ ! -e "$config/tls/web.key" ] && [ ! -e "$config/tls/web.crt" ]; then
+  tls=$(mktemp -d "$config/.tls.XXXXXX")
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=${TLS_HOST:-scansnap-pi}" \
+    -addext "subjectAltName=DNS:${TLS_HOST:-scansnap-pi},DNS:${TLS_HOST:-scansnap-pi}.local" \
+    -keyout "$tls/web.key" -out "$tls/web.crt"
+  chown root:scansnap "$tls" "$tls/"web.{crt,key}
+  chmod 750 "$tls"
+  chmod 640 "$tls/"web.{crt,key}
+  mv -T "$tls" "$config/tls"
 fi
 if [ -z "$(ls -A "$data")" ]; then
   chown scansnap:scanner "$data"

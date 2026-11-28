@@ -3,7 +3,8 @@
 set -euo pipefail
 image=${1:?Usage: bash tests/docker-smoke.sh IMAGE}
 box=$(docker run -d --network none --hostname scansnap-pi --add-host scansnap-pi:127.0.0.1 --tmpfs /etc/scansnap \
-  --tmpfs /var/lib/scansnap -e SCANNER_GID=105 "$image")
+  --tmpfs /var/lib/scansnap -e SCANNER_GID=105 -e SCANSNAP_UID=62000 -e SCANSNAP_GID=62000 \
+  -e SANED_UID=62001 -e SANED_GID=62001 "$image")
 trap 'docker rm -f "$box" >/dev/null' EXIT
 for _ in {1..30}; do
   if docker exec "$box" pgrep -x inetd >/dev/null 2>&1; then break; fi
@@ -34,21 +35,30 @@ from pathlib import Path
 
 import requests
 from PIL import Image, ImageDraw, ImageFont
-import web
 
 session = requests.Session()
 session.trust_env = False
 session.verify = "/etc/scansnap/tls/web.crt"
+url = "https://scansnap-pi:8080"
 for attempt in range(20):
     try:
-        response = session.post("https://scansnap-pi:8080/api/login", json={"password": web.WEB_PASSWORD}, timeout=3)
+        response = session.get(f"{url}/api/session", timeout=3)
         response.raise_for_status()
-        assert response.json()["authenticated"]
+        assert response.json() == {"authenticated": False, "setup_required": True}
         break
     except requests.ConnectionError:
         if attempt == 19:
             raise
         time.sleep(0.25)
+
+password = "test password chosen on first use"
+assert session.post(f"{url}/api/setup", json={"password": ""}, timeout=3).status_code == 400
+response = session.post(f"{url}/api/setup", json={"password": password}, timeout=3)
+response.raise_for_status()
+assert response.json()["authenticated"]
+assert session.post(f"{url}/api/setup", json={"password": "replacement"}, timeout=3).status_code == 409
+session.post(f"{url}/api/logout", timeout=3).raise_for_status()
+session.post(f"{url}/api/login", json={"password": password}, timeout=3).raise_for_status()
 
 with tempfile.TemporaryDirectory() as name:
     directory = Path(name)

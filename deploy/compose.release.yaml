@@ -1,0 +1,24 @@
+name: scansnap-pi
+
+services:
+  scansnap:
+    image: ${SCANSNAP_IMAGE:-daphink/scansnap-pi:1.5.0}
+    hostname: ${TLS_HOST:-scansnap-pi}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "8080:8080"
+    environment:
+      SCANNER_GID: ${SCANNER_GID:?Set SCANNER_GID to the scanner group ID on the Pi}
+      SCANSNAP_UID: ${SCANSNAP_UID:-62000}
+      SCANSNAP_GID: ${SCANSNAP_GID:-62000}
+      SANED_UID: ${SANED_UID:-62001}
+      SANED_GID: ${SANED_GID:-62001}
+      TLS_HOST: ${TLS_HOST:-scansnap-pi}
+    device_cgroup_rules:
+      - "c 189:* rw"
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - ./config:/etc/scansnap
+      - ./data:/var/lib/scansnap
+      - /etc/localtime:/etc/localtime:ro

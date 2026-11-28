@@ -109,6 +109,7 @@ function ConfigPage() {
   const [themeMode, setThemeMode] = useState(() => window.localStorage.getItem("scansnap-theme") || "system");
   const [ready, setReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [config, setConfig] = useState(defaults);
@@ -210,6 +211,7 @@ function ConfigPage() {
     api("/api/session")
       .then(async session => {
         if (!live) return;
+        setSetupRequired(Boolean(session.setup_required));
         if (session.authenticated) {
           setAuthenticated(true);
           await loadConfig();
@@ -248,13 +250,23 @@ function ConfigPage() {
     event.preventDefault();
     setLoginError("");
     try {
-      await api("/api/login", { method: "POST", body: JSON.stringify({ password: loginPassword }) });
+      await api(setupRequired ? "/api/setup" : "/api/login", {
+        method: "POST", body: JSON.stringify({ password: loginPassword }),
+      });
       setLoginPassword("");
+      setSetupRequired(false);
       setAuthenticated(true);
       await loadConfig();
       await refreshStatus();
     } catch (error) {
       setLoginError(error.message);
+      if (setupRequired) {
+        const session = await api("/api/session").catch(() => null);
+        if (session && !session.setup_required) {
+          setSetupRequired(false);
+          setLoginPassword("");
+        }
+      }
     }
   }
 
@@ -413,12 +425,12 @@ function ConfigPage() {
           <div className="flex min-w-0 items-center gap-3"><img src="/favicon.svg" alt="" className="h-11 w-11 shrink-0" /><span><span className="block text-sm font-semibold text-zinc-100">ScanSnap Pi</span><span className="mt-0.5 block text-xs text-zinc-500">${t("login.tagline")}</span></span></div>
           ${React.createElement(ThemeSwitcher, { mode: themeMode, onChange: setThemeMode })}
         </div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${t("login.heading")}</div>
-        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">${t("login.title")}</h1>
-        <p className="mb-7 text-sm leading-6 text-zinc-400">${t("login.intro")}</p>
+        ${!setupRequired && html`<div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-300">${t("login.heading")}</div>`}
+        <h1 className="mb-2 text-3xl font-semibold tracking-tight text-white">${t(setupRequired ? "setup.title" : "login.title")}</h1>
+        <p className="mb-7 text-sm leading-6 text-zinc-400">${t(setupRequired ? "setup.intro" : "login.intro")}</p>
         <label className="mb-2 block text-sm font-medium text-zinc-300" htmlFor="loginPassword">${t("login.password")}</label>
-        <input id="loginPassword" type="password" autoComplete="current-password" required value=${loginPassword} onChange=${event => setLoginPassword(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-zinc-950/70 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
-        <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">${t("login.submit")}</button>
+        <input id="loginPassword" type="password" autoComplete=${setupRequired ? "new-password" : "current-password"} required value=${loginPassword} onChange=${event => setLoginPassword(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-zinc-950/70 px-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/20 focus:border-emerald-300/60 focus:ring-4 focus:ring-emerald-400/10" />
+        <button type="submit" className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-300 px-4 text-sm font-semibold text-emerald-950 transition hover:-translate-y-0.5 hover:bg-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200">${t(setupRequired ? "setup.submit" : "login.submit")}</button>
         ${loginError && html`<p className="mt-4 text-sm text-rose-300" role="alert">${loginError}</p>`}
       </form>
     </main>

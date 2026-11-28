@@ -16,6 +16,11 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Version history
 
+### 1.5.0
+
+- Added a standalone Compose file that pulls a published image and keeps settings and scan data under the project directory.
+- The web interface requires the user to choose a password on first use. Existing installations keep their login.
+
 ### 1.4.1
 
 - Added Docker Hub publication for ARM64. The Pi installer pulls the image matching the checked-out release, and the SSH updater builds the working checkout.
@@ -59,22 +64,19 @@ Successful jobs discard their raw pages and settings snapshots. At startup and a
 
 ## Install on a Raspberry Pi
 
-Connect the iX500 by USB and run these commands on a Pi with 64-bit Raspberry Pi OS or Debian 13 (Trixie). Published images are available for `linux/arm64`.
+Use a Pi running 64-bit Raspberry Pi OS or Debian 13 (Trixie) with Docker Engine and Docker Compose installed. Published images are available for `linux/arm64`.
 
-```sh
-sudo apt update
-sudo apt install -y git
-git clone --branch v1.4.1 https://github.com/daphink/Scansnap-Pi.git
-cd Scansnap-Pi
-sudo bash deploy/install.sh
-```
+1. [Set up USB access](#usb-access) once on the Pi.
+2. Save [the release Compose file](deploy/compose.release.yaml) as `~/docker/scansnap-pi/compose.yaml`. In the same directory, create a `.env` file with `SCANNER_GID` set to the numeric group ID from `getent group scanner`. If you use a different Pi hostname, set `TLS_HOST` in the same file.
+3. In `~/docker/scansnap-pi/`, run `docker compose up -d`. Docker pulls the versioned image from [Docker Hub](https://hub.docker.com/r/daphink/scansnap-pi) and creates `config/` and `data/` if needed.
+4. Open `https://<pi-hostname>:8080/` on your trusted local network and set a web password immediately. The first visitor chooses it. ScanSnap Pi generates a self-signed TLS certificate on startup, so your browser may show a certificate warning.
+5. Under **Settings**, enter the Nextcloud URL, user, and app password if you want to upload scans. The Nextcloud connection test checks the target folder with a temporary file. Use the scanner check to verify device detection before loading paper.
 
-The installer adds any missing Docker packages, configures USB access, pulls the matching image from [Docker Hub](https://hub.docker.com/r/daphink/scansnap-pi), and starts the container. On first startup the container generates a web password and a self-signed TLS certificate.
+### USB access
 
-1. As an administrator on the Pi, read the password in `/etc/scansnap/web.env` and sign in at `https://<pi-hostname>:8080/`. Under **Settings**, enter the Nextcloud URL, user, and app password. The Nextcloud connection test checks the target folder with a temporary file.
-2. Use the scanner check to verify that the container can see the iX500. Load paper for a test scan to create a local PDF with OCR. Use the Nextcloud scan action to upload the finished document.
+As an administrator on the Pi, create the `scanner` group if it is missing. Save the [iX500 udev rule](deploy/99-scansnap-iX500.rules) as `/etc/udev/rules.d/99-scansnap-iX500.rules`, run `sudo udevadm control --reload-rules`, then connect or reconnect the scanner. Use the numeric group ID from `getent group scanner` in the Compose `.env` file.
 
-The host’s udev rule grants group access to USB device `04c5:132b`. Docker mounts `/dev/bus/usb` so the container can handle changing device numbers. The container watches for the iX500 to reconnect and asks `scanbd` to discover it again. HTTPS is exposed on port 8080. The SANE proxy listens on the container’s loopback interface.
+The rule grants the group access to USB device `04c5:132b`. Docker mounts `/dev/bus/usb` so the container can handle changing device numbers. The container watches for the iX500 to reconnect and asks `scanbd` to discover it again. The SANE proxy listens on the container’s loopback interface.
 
 **Cancel scan** asks for confirmation, then stops the registered process group for the current capture. Remove any remaining paper from the feeder by hand. The privileged helper is limited to this action. Jobs already in the queue continue processing.
 
@@ -84,32 +86,26 @@ The web interface shows up to 120 timestamped entries from button and web scans,
 
 ## Docker bind mounts
 
-The installer applies these bind mounts from [compose.yaml](compose.yaml).
+The [release Compose file](deploy/compose.release.yaml) uses these bind mounts. The relative paths are resolved from the directory containing `compose.yaml`.
 
 | Host path | Container path | Access | Purpose |
 | --- | --- | --- | --- |
-| `/etc/scansnap` | `/etc/scansnap` | Read/write | Persistent scan and Nextcloud settings (`config.env`), web login (`web.env`), and TLS files (`tls/`) |
-| `/var/lib/scansnap` | `/var/lib/scansnap` | Read/write | Persistent scan queue, logs, latest test PDF, and the shared scan lock |
+| `./config` | `/etc/scansnap` | Read/write | Scan and Nextcloud settings (`config.env`), web password hash (`web.env`), and TLS files (`tls/`) |
+| `./data` | `/var/lib/scansnap` | Read/write | Scan queue, logs, latest test PDF, and the shared scan lock |
 | `/dev/bus/usb` | `/dev/bus/usb` | Read/write | USB device nodes for the scanner, including after it reconnects |
 | `/etc/localtime` | `/etc/localtime` | Read-only | Host time zone |
 
-Mount the entire configuration and data directories so the container can write settings and replace files. For a manual Compose setup, set `SCANNER_GID` to the host's `scanner` group ID and keep the USB device cgroup rule `c 189:* rw`. The installer configures the host USB rule and keeps file ownership consistent across updates.
+Mount the entire configuration and data directories so the container can write settings and replace files. Keep the USB device cgroup rule `c 189:* rw` and the fixed service IDs for the lifetime of the installation.
 
 ## Update
 
-On the Pi, fetch tags and check out the release you want to install. Use the matching Git tag for the installer and image.
+In the web interface, check that the scanner is idle and the queue has no waiting or processing jobs. Change the image tag in `compose.yaml` and run `docker compose up -d` from the project directory. The two mounted folders persist. To return to an earlier release that supports this Compose setup, set its tag and run the same command.
 
-```sh
-git fetch --tags
-git switch --detach v1.4.1
-sudo bash deploy/install.sh --update
-```
-
-A failed image download leaves the running container in service. After switching, the installer checks HTTPS and, if connected, verifies discovery of the iX500 through `net:localhost:fujitsu:`. If verification fails, it tries to restore the previous local image. Settings, credentials, and certificates live in `/etc/scansnap` on the host. The queue, logs, and latest test PDF live under `/var/lib/scansnap`.
+Docker Hub also provides `daphink/scansnap-pi:latest`, which follows the newest stable release. If you choose it, run `docker compose up -d --pull always` to fetch updates yourself, or use an external image updater. An external updater controls the restart timing and can interrupt an active scan.
 
 ### Deploy a development checkout
 
-Use `sudo bash deploy/install.sh --build` for a fresh installation built from source, or `sudo bash deploy/install.sh --update --build` for an existing installation. From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
+For a managed deployment built from source, use `sudo bash deploy/install.sh --build` for a fresh installation, or `sudo bash deploy/install.sh --update --build` to update it. From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
 
 ```sh
 bash deploy/update.sh --check
@@ -118,15 +114,11 @@ bash deploy/update.sh
 
 The SSH updater copies the working versions of Git-tracked deployment and application files and builds them on the Pi. Both update paths hold the shared scan lock and defer the update while paper is feeding or a job is waiting or being processed.
 
-### Moving from a native installation
-
-Version 1.4.0 supports updates for existing Docker installations. If you run an older version with native systemd services, plan a fresh Docker installation. Before retiring the native setup, let the scan queue finish and back up `/etc/scansnap` and `/var/lib/scansnap`. Keep those backups outside the live directories. They contain credentials and may contain raw scans. On the same Pi, stop the native ScanSnap services and free HTTPS port 8080 and the scanner before installing the container.
-
-The installer requires the original Docker user and group mapping to reuse populated data directories. For a fresh Docker installation, start with clean live directories and re-enter your settings in the web interface. Keep the native backup for historical scans and logs.
-
 ## Uninstall
 
-Run `sudo bash deploy/uninstall.sh` from the project directory on the Pi. The default uninstall removes the container, restores the previous USB rule, and keeps settings, credentials, and scan data. `--purge-data` deletes the live ScanSnap settings and scan data, including raw pages and the latest test PDF. Separate backups are retained. `--purge-packages` also removes eligible Docker packages installed by the installer if the engine is unused by other containers. `--yes` skips the confirmation prompt.
+Run `docker compose down` in the project directory to remove the Compose container and network. Keep `config/` and `data/` if you want to reinstall with your existing settings and scans.
+
+For a managed development deployment, `sudo bash deploy/uninstall.sh` removes the container, restores the previous USB rule, and keeps settings and scan data. Its optional `--purge-data` and `--purge-packages` flags remove persistent data and eligible Docker packages, respectively.
 
 ## Diagnostics and tests
 
@@ -139,7 +131,7 @@ sudo docker exec scansnap-pi-scansnap-1 runuser -u scansnap -- scanimage -L
 curl -k --max-time 5 https://127.0.0.1:8080/api/session
 ```
 
-Docker regularly checks the HTTPS endpoint. The per-job `process.log` under `/var/lib/scansnap/queue/` shows processing details. The web interface displays raw diagnostic entries as recorded and translates queue statuses into the selected language. The web service accepts up to 16 simultaneous connections. The TLS handshake and HTTP headers share a five-second timeout.
+Docker regularly checks the HTTPS endpoint. The per-job `process.log` under `data/queue/` shows processing details. The web interface displays raw diagnostic entries as recorded and translates queue statuses into the selected language. The web service accepts up to 16 simultaneous connections. The TLS handshake and HTTP headers share a five-second timeout.
 
 Run the isolated image test from a checkout on the Pi to check D-Bus, device selection by the button script, HTTPS login, and OCR on a synthetic document.
 
@@ -155,7 +147,7 @@ The button pattern in [scanbd.conf](deploy/scanbd.conf) is `^scan.*`. Use `scani
 
 The [Docker image workflow](.github/workflows/docker.yml) runs the source tests and the synthetic image smoke test on an ARM64 runner for pull requests and pushes to `main`. A stable tag in the form `vX.Y.Z` on `main` triggers publication after the same checks pass.
 
-Create the public Docker Hub repository `daphink/scansnap-pi` and save a Docker Hub personal access token with **Read & Write** permissions as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. Update `VERSION` and the release notes on `main`, then tag that commit and push the tag.
+Create the public Docker Hub repository `daphink/scansnap-pi` and save a Docker Hub personal access token with **Read & Write** permissions as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. On `main`, update `VERSION`, the release notes, and the default image tag in [the release Compose file](deploy/compose.release.yaml). Tag that commit and push the tag.
 
 ```sh
 version=$(cat VERSION)
@@ -163,7 +155,7 @@ git tag -a "v$version" -m "ScanSnap Pi $version"
 git push origin "v$version"
 ```
 
-The workflow publishes `daphink/scansnap-pi:X.Y.Z` and moves `latest` to the newest published version. The installer uses the versioned tag.
+The workflow publishes `daphink/scansnap-pi:X.Y.Z` and moves `latest` to the newest published version.
 
 ## Privacy and hardware testing
 

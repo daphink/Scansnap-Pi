@@ -30,7 +30,9 @@ class ScanbdStatusTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0], command)
 
 
-class WebServerTest(unittest.TestCase):
+class HTTPSFixture(unittest.TestCase):
+    initial_password = ""
+
     @classmethod
     def setUpClass(cls):
         temporary = TemporaryDirectory()
@@ -51,15 +53,21 @@ class WebServerTest(unittest.TestCase):
             port_probe.bind(("127.0.0.1", 0))
             cls.port = port_probe.getsockname()[1]
 
-        (root / "web.env").write_text("SCANSNAP_WEB_PASSWORD='local-test'\n")
-        environment = {
+        cls.web_config = root / "web.env"
+        if cls.initial_password:
+            cls.web_config.write_text(f"SCANSNAP_WEB_PASSWORD='{cls.initial_password}'\n")
+        cls.environment = {
             **os.environ, "SCANSNAP_ROOT": str(ROOT), "SCANSNAP_CONFIG": str(cls.config),
             "SCANSNAP_WEB_HOST": "127.0.0.1",
             "SCANSNAP_WEB_PORT": str(cls.port), "SCANSNAP_TLS_CERT": str(cert),
             "SCANSNAP_TLS_KEY": str(key), "SCANSNAP_TEST_PDF": str(cls.pdf),
         }
-        environment.pop("SCANSNAP_WEB_PASSWORD", None)
-        cls.server = subprocess.Popen([sys.executable, str(ROOT / "scansnap/web.py")], env=environment)
+        cls.environment.pop("SCANSNAP_WEB_PASSWORD", None)
+        cls.start_server()
+
+    @classmethod
+    def start_server(cls):
+        cls.server = subprocess.Popen([sys.executable, str(ROOT / "scansnap/web.py")], env=cls.environment)
         cls.addClassCleanup(cls.server.wait, timeout=5)
         cls.addClassCleanup(cls.server.terminate)
         deadline = time.monotonic() + 10
@@ -83,6 +91,41 @@ class WebServerTest(unittest.TestCase):
             return response.status, response.headers, response.read()
         finally:
             conn.close()
+
+
+class WebSetupTest(HTTPSFixture):
+    def test_password_required_and_saved_once(self):
+        status, _, body = self.request("GET", "/api/session")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"authenticated": False, "setup_required": True})
+        self.assertEqual(self.request("GET", "/api/config")[0], 401)
+        self.assertEqual(self.request("POST", "/api/login", {"password": ""})[0], 401)
+        for password in ("", " \t", None, 123):
+            with self.subTest(password=password):
+                status, _, body = self.request("POST", "/api/setup", {"password": password}, {"Accept-Language": "de"})
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(body)["error"], "Gib ein Passwort ein.")
+        password = ' local test "✓" '
+        payload = {"password": password}
+        self.assertEqual(self.request("POST", "/api/setup", payload, {"Origin": "https://example.invalid"})[0], 403)
+        self.assertFalse(self.web_config.exists())
+        status, headers, _ = self.request("POST", "/api/setup", payload)
+        self.assertEqual(status, 200)
+        self.assertIn("scansnap_session", headers["Set-Cookie"])
+        self.assertNotIn(password, self.web_config.read_text())
+        self.assertEqual(self.web_config.stat().st_mode & 0o777, 0o600)
+
+        self.server.terminate()
+        self.server.wait(timeout=5)
+        self.start_server()
+        self.assertEqual(json.loads(self.request("GET", "/api/session")[2]), {"authenticated": False})
+        self.assertEqual(self.request("POST", "/api/setup", {"password": "replace"})[0], 409)
+        self.assertEqual(self.request("POST", "/api/login", {"password": "replace"})[0], 401)
+        self.assertEqual(self.request("POST", "/api/login", payload)[0], 200)
+
+
+class WebServerTest(HTTPSFixture):
+    initial_password = "local-test"
 
     def test_incomplete_tls_handshake_does_not_block_https(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=2) as silent_client:

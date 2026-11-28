@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import fcntl
 import os
@@ -46,6 +47,7 @@ APP_FILE = Path(os.environ.get("SCANSNAP_APP_FILE", str(ROOT / "ui" / "app.js"))
 FAVICON_FILE = Path(os.environ.get("SCANSNAP_FAVICON_FILE", str(ROOT / "ui" / "favicon.svg")))
 APPLE_TOUCH_ICON_FILE = Path(os.environ.get("SCANSNAP_APPLE_TOUCH_ICON_FILE", str(ROOT / "ui" / "apple-touch-icon.png")))
 CONFIG_FILE = Path(os.environ.get("SCANSNAP_CONFIG", "/etc/scansnap/config.env"))
+WEB_CONFIG = CONFIG_FILE.with_name("web.env")
 TEST_PDF = Path(os.environ.get("SCANSNAP_TEST_PDF", "/var/lib/scansnap/test/latest.pdf"))
 SCAN_LOG = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
 SCAN_LOCK = Path("/var/lib/scansnap/scan.lock")
@@ -149,9 +151,42 @@ def read_config() -> dict[str, str]:
     return read_env_file(CONFIG_FILE)
 
 
-WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD", "")
-if not WEB_PASSWORD:
-    WEB_PASSWORD = read_env_file(CONFIG_FILE.with_name("web.env")).get("SCANSNAP_WEB_PASSWORD", "")
+_web_credentials = read_env_file(WEB_CONFIG)
+WEB_PASSWORD = os.environ.get("SCANSNAP_WEB_PASSWORD") or _web_credentials.get("SCANSNAP_WEB_PASSWORD", "")
+WEB_PASSWORD_HASH = _web_credentials.get("SCANSNAP_WEB_PASSWORD_HASH", "")
+
+
+def web_setup_required() -> bool:
+    return not (WEB_PASSWORD or WEB_PASSWORD_HASH)
+
+
+def derive_web_password(password: bytes, salt: bytes) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", password, salt, 600_000)
+
+
+def verify_web_password(password: bytes) -> bool:
+    if WEB_PASSWORD:
+        return secrets.compare_digest(password, WEB_PASSWORD.encode())
+    if WEB_PASSWORD_HASH:
+        salt, digest = WEB_PASSWORD_HASH.split("$", 1)
+        return secrets.compare_digest(derive_web_password(password, bytes.fromhex(salt)), bytes.fromhex(digest))
+    return False
+
+
+def save_web_password(password: bytes) -> str:
+    salt = secrets.token_bytes(16)
+    value = f"{salt.hex()}${derive_web_password(password, salt).hex()}"
+    descriptor, temporary = tempfile.mkstemp(prefix="web.", dir=WEB_CONFIG.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+            stream.write(f"SCANSNAP_WEB_PASSWORD_HASH={value}\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Publish the finished file only if another setup request has not won.
+        os.link(temporary, WEB_CONFIG)
+    finally:
+        os.unlink(temporary)
+    return value
 
 
 def public_config() -> dict:
@@ -644,6 +679,40 @@ class Handler(RequestHandler):
             return True
         return origin == f"https://{self.request.host}"
 
+    def start_session(self) -> None:
+        token = secrets.token_urlsafe(32)
+        _sessions[token] = time.time() + SESSION_SECONDS
+        self.set_cookie("scansnap_session", token, httponly=True, secure=True,
+                        samesite="Strict", max_age=SESSION_SECONDS)
+        self.send_json(200, {"authenticated": True})
+
+    async def setup(self) -> None:
+        global WEB_PASSWORD_HASH
+        if not self.same_origin():
+            self.send_json(403, {"error": Message("errors.origin")})
+            return
+        if not web_setup_required():
+            self.send_json(409, {"error": Message("setup.completed")})
+            return
+        try:
+            password = self.read_json().get("password")
+            if not isinstance(password, str) or not password.strip():
+                raise ValueError(Message("setup.required"))
+            WEB_PASSWORD_HASH = await asyncio.to_thread(save_web_password, password.encode())
+        except UnicodeEncodeError:
+            self.send_json(400, {"error": Message("setup.required")})
+            return
+        except ValueError as exc:
+            self.send_json(400, {"error": error_message(exc)})
+            return
+        except FileExistsError:
+            self.send_json(409, {"error": Message("setup.completed")})
+            return
+        except OSError:
+            self.send_json(500, {"error": Message("setup.saveFailed")})
+            return
+        self.start_session()
+
     async def get(self) -> None:
         path = self.request.path
         assets = {
@@ -671,7 +740,10 @@ class Handler(RequestHandler):
             self.finish(body)
             return
         if path == "/api/session":
-            self.send_json(200, {"authenticated": self.authenticated()})
+            session = {"authenticated": self.authenticated()}
+            if web_setup_required():
+                session["setup_required"] = True
+            self.send_json(200, session)
             return
         if not path.startswith("/api/"):
             self.send_json(404, {"error": Message("errors.notFound")})
@@ -708,6 +780,9 @@ class Handler(RequestHandler):
 
     async def post(self) -> None:
         path = self.request.path
+        if path == "/api/setup":
+            await self.setup()
+            return
         if path == "/api/login":
             try:
                 data = self.read_json()
@@ -715,14 +790,14 @@ class Handler(RequestHandler):
                 self.send_json(400, {"error": error_message(exc)})
                 return
             supplied = str(data.get("password", ""))
-            if not WEB_PASSWORD or not secrets.compare_digest(supplied.encode(), WEB_PASSWORD.encode()):
+            try:
+                valid = await asyncio.to_thread(verify_web_password, supplied.encode())
+            except UnicodeEncodeError:
+                valid = False
+            if not valid:
                 self.send_json(401, {"error": Message("errors.password")})
                 return
-            token = secrets.token_urlsafe(32)
-            _sessions[token] = time.time() + SESSION_SECONDS
-            self.set_cookie("scansnap_session", token, httponly=True, secure=True,
-                            samesite="Strict", max_age=SESSION_SECONDS)
-            self.send_json(200, {"authenticated": True})
+            self.start_session()
             return
         if path != "/api/logout" and not self.require_auth():
             return
@@ -837,8 +912,10 @@ class WebServer(HTTPServer):
 
 
 async def main() -> None:
-    if not WEB_PASSWORD:
-        raise SystemExit("SCANSNAP_WEB_PASSWORD is missing. The web service cannot start.")
+    if WEB_PASSWORD_HASH and not re.fullmatch(r"[a-f0-9]{32}\$[a-f0-9]{64}", WEB_PASSWORD_HASH):
+        raise SystemExit("The web password hash in web.env is invalid.")
+    if web_setup_required() and WEB_CONFIG.exists():
+        raise SystemExit("No web password was found in the existing web.env file.")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(TLS_CERT, TLS_KEY)
