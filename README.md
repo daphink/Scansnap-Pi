@@ -82,6 +82,19 @@ SANE uses the built-in `fujitsu` backend. Clients connect through `net:localhost
 
 The web interface shows up to 120 timestamped entries from button and web scans, sorted newest first by default. The scan log is limited to 1 MiB. The self-signed certificate can trigger a browser warning on first use. Keep port 8080 on a trusted local network. The System, Light, and Dark themes are stored per browser.
 
+## Docker bind mounts
+
+The installer applies these bind mounts from [compose.yaml](compose.yaml).
+
+| Host path | Container path | Access | Purpose |
+| --- | --- | --- | --- |
+| `/etc/scansnap` | `/etc/scansnap` | Read/write | Persistent scan and Nextcloud settings (`config.env`), web login (`web.env`), and TLS files (`tls/`) |
+| `/var/lib/scansnap` | `/var/lib/scansnap` | Read/write | Persistent scan queue, logs, latest test PDF, and the shared scan lock |
+| `/dev/bus/usb` | `/dev/bus/usb` | Read/write | USB device nodes for the scanner, including after it reconnects |
+| `/etc/localtime` | `/etc/localtime` | Read-only | Host time zone |
+
+Mount the entire configuration and data directories so the container can write settings and replace files. For a manual Compose setup, set `SCANNER_GID` to the host's `scanner` group ID and keep the USB device cgroup rule `c 189:* rw`. The installer configures the host USB rule and keeps file ownership consistent across updates.
+
 ## Update
 
 On the Pi, fetch tags and check out the release you want to install. Use the matching Git tag for the installer and image.
