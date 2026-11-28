@@ -251,6 +251,30 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual(web._job["queue_id"], "scansnap-pi-scan.first")
                 self.assertIsNone(web._job["finished_at"])
 
+    def test_capture_without_queue_handoff_reports_error(self):
+        web = self.load_web()
+        for handoff in ("", "Job queued: \n"):
+            with self.subTest(handoff=handoff):
+                web._job.update(id="capture", state="running", queue_id=None)
+                with patch.object(web.subprocess, "Popen") as launch:
+                    launch.return_value.stdout = io.StringIO("Scanned page 1\n" + handoff)
+                    launch.return_value.wait.return_value = 0
+                    web.run_scan("capture", "test")
+                self.assertEqual(web._job["state"], "error")
+                self.assertEqual(web._job["message"].key, "job.queueMissing")
+                self.assertIsNone(web._job["queue_id"])
+
+    def test_capture_output_preserves_cancellation(self):
+        web = self.load_web()
+        web._job.update(id="capture", state="cancelled", phase="cancelled", queue_id=None)
+        with patch.object(web.subprocess, "Popen") as launch:
+            launch.return_value.stdout = io.StringIO("Scanned page 1\nJob queued: scansnap-pi-scan.first\n")
+            launch.return_value.wait.return_value = 0
+            web.run_scan("capture", "test")
+        self.assertEqual(web._job["state"], "cancelled")
+        self.assertEqual(web._job["phase"], "cancelled")
+        self.assertIsNone(web._job["queue_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

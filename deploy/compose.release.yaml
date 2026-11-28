@@ -2,12 +2,12 @@ name: scansnap-pi
 
 services:
   scansnap:
-    image: ${SCANSNAP_IMAGE:-daphink/scansnap-pi:1.5.0}
+    image: ${SCANSNAP_IMAGE:-daphink/scansnap-pi:1.6.0}
     hostname: ${TLS_HOST:-scansnap-pi}
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
-      - "8080:8080"
+      - "443:8080"
     environment:
       SCANNER_GID: ${SCANNER_GID:?Set SCANNER_GID to the scanner group ID on the Pi}
       SCANSNAP_UID: ${SCANSNAP_UID:-62000}

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Verarbeitet gescannte Seiten: Leerseiten entfernen, PDF + OCR, Titel/Datum ermitteln, Nextcloud-Upload."""
+"""Turn captured pages into searchable PDFs and optionally upload them to Nextcloud."""
 from __future__ import annotations
 
-import json
+import argparse
 import os
 import re
-import argparse
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -35,7 +34,7 @@ STOP = re.compile(r"^(seite|page|tel|fax|e-?mail|www|iban|bic|ust|steuer-?nr|dat
 def env(name, default=None):
     v = os.environ.get(name, default)
     if v is None:
-        sys.exit(f"Fehlende Einstellung: {name}")
+        sys.exit(f"Missing setting: {name}")
     return v
 
 
@@ -274,7 +273,7 @@ def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     pages = sorted(p for p in Path(scan_dir).iterdir() if p.suffix in (".pnm", ".png", ".jpg", ".tif"))
     pages = [p for p in pages if not is_blank(p)]
     if not pages:
-        sys.exit("Keine Seiten gefunden.")
+        sys.exit("No pages found.")
     with tempfile.TemporaryDirectory(prefix="scansnap-pi-scan.") as tmp:
         pages = prepare_pages(pages, Path(tmp) / "pages")
         pdf = Path(tmp) / "scan.pdf"

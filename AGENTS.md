@@ -7,7 +7,7 @@ ScanSnap Pi runs in a Docker Compose container on Raspberry Pi OS/Debian with a 
 - For managed development deployments from this checkout, use `bash deploy/update.sh`. Use `bash deploy/update.sh --check` to verify readiness. The updater transfers the working copies of Git-tracked runtime files, checks the queue, and holds the scan lock on the Pi.
 - The updater manages Docker releases and attempts to restore the previous release on a failed update. Configuration, credentials, queue and scan lock use persistent host bind mounts.
 - From this Mac, connect using the SSH alias `scansnap-pi`: `ssh -o BatchMode=yes scansnap-pi`. The alias is configured in the local SSH configuration; do not copy credentials or key material into this repository.
-- The web UI is at `https://scansnap-pi:8080/`; application files are under `/opt/scansnap` inside the container.
+- The web UI is at `https://scansnap-pi/` on host port 443. The web service listens on container port 8080, and application files are under `/opt/scansnap`.
 - Passwordless `sudo -n` was available during deployment. Verify access before making privileged changes; never request passwords through agent tools.
 - Before restarting the container or deploying, use `sudo -n flock -n <host-scan-lock> -c true` and check that the queue is idle. The host lock is `data/scan.lock` under the standalone Compose project or `/var/lib/scansnap/scan.lock` for a managed development deployment. If busy, do not interrupt the scan without user confirmation. Hold the lock throughout deployment to prevent a new scan from starting.
 

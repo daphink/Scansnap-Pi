@@ -16,6 +16,12 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Version history
 
+### 1.6.0
+
+- Published the web interface on standard HTTPS port 443 in both Compose configurations.
+- Required a source build for managed development installations and updates.
+- Reported a localized capture error when the scan script exits without a queue job ID.
+
 ### 1.5.0
 
 - Added a standalone Compose file that pulls a published image and keeps settings and scan data under the project directory.
@@ -69,7 +75,7 @@ Use a Pi running 64-bit Raspberry Pi OS or Debian 13 (Trixie) with Docker Engine
 1. [Set up USB access](#usb-access) once on the Pi.
 2. Save [the release Compose file](deploy/compose.release.yaml) as `~/docker/scansnap-pi/compose.yaml`. In the same directory, create a `.env` file with `SCANNER_GID` set to the numeric group ID from `getent group scanner`. If you use a different Pi hostname, set `TLS_HOST` in the same file.
 3. In `~/docker/scansnap-pi/`, run `docker compose up -d`. Docker pulls the versioned image from [Docker Hub](https://hub.docker.com/r/daphink/scansnap-pi) and creates `config/` and `data/` if needed.
-4. Open `https://<pi-hostname>:8080/` on your trusted local network and set a web password immediately. The first visitor chooses it. ScanSnap Pi generates a self-signed TLS certificate on startup, so your browser may show a certificate warning.
+4. Open `https://<pi-hostname>/` on your trusted local network and set a web password immediately. The first visitor chooses it. ScanSnap Pi generates a self-signed TLS certificate on startup, so your browser may show a certificate warning.
 5. Under **Settings**, enter the Nextcloud URL, user, and app password if you want to upload scans. The Nextcloud connection test checks the target folder with a temporary file. Use the scanner check to verify device detection before loading paper.
 
 ### USB access
@@ -82,7 +88,7 @@ The rule grants the group access to USB device `04c5:132b`. Docker mounts `/dev/
 
 SANE uses the built-in `fujitsu` backend. Clients connect through `net:localhost` so `scanbm` can pause button polling and release the device during a scan. The web and button workflows use the same source, profile, resolution, page size, background smoothing, OCR language, and blank-page threshold. Blank-page detection uses pixel darkness and an OCR check. Auto mode captures in color, classifies each page, and crops to the content with a 6 mm margin. Uncertain pages stay grayscale. Automatic sizing uses the scanner’s edge cropping and length detection and can take longer when a full page must be buffered. Manual sizing uses the saved width and height. With paper smoothing enabled (the default), color and grayscale pages use the estimated paper tone to turn light, nearly neutral texture white before OCR. This also applies to pages classified as color or grayscale in Auto mode. Turn smoothing off to preserve faint pencil marks and photographic highlights. Black-and-white mode uses a slightly higher line-art threshold. Color and grayscale PDFs use JPEG quality 82. Black-and-white PDFs use lossless compression.
 
-The web interface shows up to 120 timestamped entries from button and web scans, sorted newest first by default. The scan log is limited to 1 MiB. The self-signed certificate can trigger a browser warning on first use. Keep port 8080 on a trusted local network. The System, Light, and Dark themes are stored per browser.
+The web interface shows up to 120 timestamped entries from button and web scans, sorted newest first by default. The scan log is limited to 1 MiB. The self-signed certificate can trigger a browser warning on first use. Keep port 443 on a trusted local network. The System, Light, and Dark themes are stored per browser.
 
 ## Docker bind mounts
 
@@ -101,11 +107,13 @@ Mount the entire configuration and data directories so the container can write s
 
 In the web interface, check that the scanner is idle and the queue has no waiting or processing jobs. Change the image tag in `compose.yaml` and run `docker compose up -d` from the project directory. The two mounted folders persist. To return to an earlier release that supports this Compose setup, set its tag and run the same command.
 
+When updating a standalone installation from 1.5.0, change the saved Compose port mapping from `"8080:8080"` to `"443:8080"` before running `docker compose up -d`. Check that port 443 is available on the Pi. After the update, open `https://<pi-hostname>/`. If another service uses port 443, keep your existing host port and include it in the URL.
+
 Docker Hub also provides `daphink/scansnap-pi:latest`, which follows the newest stable release. If you choose it, run `docker compose up -d --pull always` to fetch updates yourself, or use an external image updater. An external updater controls the restart timing and can interrupt an active scan.
 
 ### Deploy a development checkout
 
-For a managed deployment built from source, use `sudo bash deploy/install.sh --build` for a fresh installation, or `sudo bash deploy/install.sh --update --build` to update it. From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
+The managed installer requires `--build` for installations and updates. Run `sudo bash deploy/install.sh --build` for a fresh installation or `sudo bash deploy/install.sh --update --build` to update an existing managed deployment. From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
 
 ```sh
 bash deploy/update.sh --check
@@ -128,7 +136,7 @@ Run these commands on the Pi. Listing the device leaves paper in the feeder.
 sudo docker ps --filter name=scansnap-pi-scansnap-1
 sudo docker logs --tail 100 scansnap-pi-scansnap-1
 sudo docker exec scansnap-pi-scansnap-1 runuser -u scansnap -- scanimage -L
-curl -k --max-time 5 https://127.0.0.1:8080/api/session
+curl -k --max-time 5 https://127.0.0.1/api/session
 ```
 
 Docker regularly checks the HTTPS endpoint. The per-job `process.log` under `data/queue/` shows processing details. The web interface displays raw diagnostic entries as recorded and translates queue statuses into the selected language. The web service accepts up to 16 simultaneous connections. The TLS handshake and HTTP headers share a five-second timeout.

@@ -43,9 +43,6 @@ const scanPhaseLabels = {
   processing: t("phase.processing"),
   queued: t("phase.queued"),
   done: t("phase.done"),
-  optimizing: t("phase.optimizing"),
-  upload: t("phase.upload"),
-  complete: t("phase.done"),
   cancelled: t("phase.cancelled"),
   error: t("phase.error"),
 };

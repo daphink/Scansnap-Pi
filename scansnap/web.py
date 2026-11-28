@@ -469,9 +469,6 @@ def read_scan_log(limit: int = 120) -> list[dict[str, str]]:
     return list(entries)
 
 
-# Older scan scripts can still report these events in German.
-UPLOAD_PREFIXES = ("Uploaded:", "Hochgeladen:")
-TEST_SCAN_PREFIXES = ("Test scan created:", "Testscan erstellt:")
 QUEUE_PREFIXES = ("Job queued: ", "Auftrag eingereiht: ")
 
 
@@ -488,20 +485,6 @@ def scan_progress(line: str) -> dict | None:
     if match:
         pages = int(match.group(1))
         return {"phase": "processing", "pages_scanned": pages, "pages_total": pages, "message": Message("job.processingPages", pages=pages)}
-    match = re.search(r"Start processing (\d+) pages concurrently", line)
-    if match:
-        pages = int(match.group(1))
-        return {"phase": "processing", "pages_scanned": pages, "pages_total": pages, "message": Message("job.ocrPages", pages=pages)}
-    if "page is facing" in line:
-        return {"phase": "processing", "message": Message("job.orientation")}
-    if "Postprocessing" in line:
-        return {"phase": "optimizing", "message": Message("job.optimizing")}
-    if "Image optimization ratio:" in line:
-        return {"phase": "optimizing", "message": Message("job.compressed")}
-    if line.startswith(UPLOAD_PREFIXES):
-        return {"phase": "upload", "message": Message("job.uploaded", file=line.partition(":")[2].strip())}
-    if line.startswith(TEST_SCAN_PREFIXES):
-        return {"phase": "complete", "message": Message("job.testReady")}
     return None
 
 
@@ -515,6 +498,7 @@ def run_scan(job_id: str, kind: str) -> None:
     command = [str(SCAN_SCRIPT)]
     if kind == "test":
         command.append("--test")
+    queue_id = None
     try:
         process = subprocess.Popen(
             command,
@@ -557,36 +541,30 @@ def run_scan(job_id: str, kind: str) -> None:
                 progress = scan_progress(line)
                 if progress:
                     with _job_lock:
-                        if _job["id"] == job_id:
+                        if _job["id"] == job_id and _job["state"] == "running":
                             _job.update(progress)
         reader.join(timeout=1)
         if timed_out:
-            state, message = "error", Message("job.timeout")
+            message = Message("job.timeout")
             process.stdout.close()
         else:
             return_code = process.wait()
-            output_text = "\n".join(output).strip()
-            state = "done" if return_code == 0 else "error"
-            result_line = next((line for line in reversed(output) if line.startswith(UPLOAD_PREFIXES + TEST_SCAN_PREFIXES)), "")
-            message = Message("job.testDone") if kind == "test" else Message("job.done")
-            if result_line:
-                key = "job.uploaded" if result_line.startswith(UPLOAD_PREFIXES) else "job.testFile"
-                message = Message(key, file=result_line.partition(":")[2].strip())
-            queue_line = next((line for line in output if line.startswith(QUEUE_PREFIXES)), "")
-            if return_code == 0 and queue_line:
-                state, message = "queued", Message("job.queued")
-                with _job_lock:
-                    if _job["id"] == job_id:
-                        _job["queue_id"] = queue_line.partition(": ")[2]
-            if return_code and not output_text:
-                message = Message("job.exit", code=return_code)
-            elif return_code:
-                message = output_text[-3000:]
+            if return_code:
+                output_text = "\n".join(output).strip()
+                message = output_text[-3000:] if output_text else Message("job.exit", code=return_code)
+            else:
+                queue_line = next((line for line in reversed(output) if line.startswith(QUEUE_PREFIXES)), "")
+                queue_id = queue_line.partition(":")[2].strip() or None
+                message = Message("job.queued" if queue_id else "job.queueMissing")
     except OSError as exc:
-        state, message = "error", Message("job.scriptFailed", detail=str(exc))
+        message = Message("job.scriptFailed", detail=str(exc))
+    state = "queued" if queue_id else "error"
     with _job_lock:
         if _job["id"] == job_id and _job["state"] != "cancelled":
-            _job.update({"state": state, "phase": "queued" if state == "queued" else "complete" if state == "done" else "error", "finished_at": None if state == "queued" else datetime.now(timezone.utc).isoformat(), "message": message})
+            _job.update(
+                state=state, phase=state, queue_id=queue_id, message=message,
+                finished_at=None if queue_id else datetime.now(timezone.utc).isoformat(),
+            )
 
 
 def start_scan(kind: str) -> dict:
