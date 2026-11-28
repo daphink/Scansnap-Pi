@@ -1,0 +1,120 @@
+name: Docker image
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref_type == 'tag' && 'docker-hub-release' || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPOSITORY: docker.io/daphink/scansnap-pi
+  TEST_IMAGE: scansnap-pi:ci
+
+jobs:
+  docker:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(<VERSION)
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The release tag must be vX.Y.Z and match VERSION ($version)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The release tag must point to a commit on main."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Run source checks
+        run: |
+          python -m pip install -r requirements.txt
+          python -m py_compile scansnap/web.py scansnap/process.py scansnap/scan_queue.py docker/usb-monitor.py
+          for file in deploy/*.sh docker/*.sh scansnap/*.sh tests/*.sh; do
+            bash -n "$file" || exit 1
+          done
+          python -m unittest discover -s tests -v
+
+      - name: Build ARM64 image
+        run: |
+          docker build --pull --platform linux/arm64 --tag "$TEST_IMAGE" \
+            --label "org.opencontainers.image.version=$(cat VERSION)" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
+
+      - name: Smoke-test image
+        run: bash tests/docker-smoke.sh "$TEST_IMAGE"
+
+      - name: Publish tested image
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TAGS_URL: https://hub.docker.com/v2/namespaces/daphink/repositories/scansnap-pi/tags
+        run: |
+          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub Actions secret.}"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username daphink --password-stdin
+
+          tag_status() {
+            curl --silent --show-error --retry 3 --max-time 20 \
+              --output /dev/null --write-out '%{http_code}' "$TAGS_URL/$1"
+          }
+
+          version=$(<VERSION)
+          versioned_image="$IMAGE_REPOSITORY:$version"
+          status=$(tag_status "$version")
+          case "$status" in
+            404)
+              docker image tag "$TEST_IMAGE" "$versioned_image"
+              docker image push "$versioned_image"
+              ;;
+            200)
+              docker image pull "$versioned_image"
+              revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$versioned_image")
+              if [ "$revision" != "$(git rev-parse HEAD)" ]; then
+                echo "::error::$versioned_image already points to a different commit."
+                exit 1
+              fi
+              ;;
+            *) echo "::error::Docker Hub returned HTTP $status for tag $version."; exit 1 ;;
+          esac
+
+          latest_image="$IMAGE_REPOSITORY:latest"
+          status=$(tag_status latest)
+          case "$status" in
+            404) ;;
+            200)
+              docker image pull "$latest_image"
+              latest_version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$latest_image")
+              if [[ ! "$latest_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+                echo "::error::The existing latest image is missing a valid version label."
+                exit 1
+              fi
+              if [ "$(printf '%s\n' "$version" "$latest_version" | sort -V | tail -n 1)" != "$version" ]; then
+                echo "Keeping latest at the newer version $latest_version."
+                exit 0
+              fi
+              ;;
+            *) echo "::error::Docker Hub returned HTTP $status for tag latest."; exit 1 ;;
+          esac
+          docker image tag "$versioned_image" "$latest_image"
+          docker image push "$latest_image"

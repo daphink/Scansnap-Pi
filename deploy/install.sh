@@ -4,10 +4,14 @@ umask 077
 cd "$(dirname "$0")/.."
 source deploy/docker-common.sh
 
-mode=${1:-install}
-case "$#:$mode" in
-  0:install|1:--update|1:--check) ;;
-  *) echo "Usage: sudo bash deploy/install.sh [--check|--update]" >&2; exit 2 ;;
+mode=install
+build_local=no
+case "$#:${1:-}:${2:-}" in
+  0::) ;;
+  1:--update:|1:--check:) mode=$1 ;;
+  1:--build:) build_local=yes ;;
+  2:--update:--build|2:--build:--update) mode=--update; build_local=yes ;;
+  *) echo "Usage: sudo bash deploy/install.sh [--update] [--build] | --check" >&2; exit 2 ;;
 esac
 lock_deployment
 if [ -f "$data/scan.lock" ]; then
@@ -63,6 +67,12 @@ for unit in docker.service docker.socket; do
 done
 docker info >/dev/null
 docker compose version >/dev/null
+if [ "$build_local" = no ]; then
+  version=$(<VERSION)
+  [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "Invalid release version in VERSION."
+  platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+  [ "$platform" = linux/arm64 ] || fail "Published ScanSnap Pi images require linux/arm64; this Docker engine is $platform."
+fi
 if [ ! -e "$current" ] && [ ! -e "$pending" ] &&
     [ -n "$(docker ps -aq --filter label=com.docker.compose.project=scansnap-pi)" ]; then
   fail "An unmanaged Docker Compose project named scansnap-pi already exists."
@@ -164,6 +174,14 @@ if [ -L "$pending" ]; then
   fi
   rm -f "$pending"
 fi
+if [ "$build_local" = no ]; then
+  published_image="docker.io/daphink/scansnap-pi:$version"
+  docker pull --platform linux/arm64 "$published_image" || fail "Could not pull $published_image. Use the checkout for a published release, or pass --build to build from source."
+  published_id=$(docker image inspect --format '{{.Id}}' "$published_image")
+  image_version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$published_id")
+  [ "$image_version" = "$version" ] || fail "The downloaded image does not report the expected version $version."
+fi
+
 release=$(mktemp -d "$state/releases/$(date +%Y%m%d-%H%M%S)-XXXXXX")
 image="scansnap-pi:$(basename "$release")"
 install -m 600 compose.yaml "$release/compose.yaml"
@@ -171,7 +189,12 @@ cp "$ids" "$release/.env"
 echo "SCANSNAP_IMAGE=$image" >> "$release/.env"
 echo "TLS_HOST=$(hostname)" >> "$release/.env"
 run_compose "$release" config --quiet
-docker build -t "$image" .
+if [ "$build_local" = yes ]; then
+  docker build -t "$image" .
+else
+  # Keep the exact downloaded image available under the local rollback tag.
+  docker image tag "$published_id" "$image"
+fi
 set_release "$release" "$pending"
 recover() {
   local rc=$?

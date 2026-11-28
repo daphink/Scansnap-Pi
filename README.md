@@ -16,6 +16,12 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Version history
 
+### 1.4.1
+
+- Added Docker Hub publication for ARM64. The Pi installer pulls the image matching the checked-out release, and the SSH updater builds the working checkout.
+- Added GitHub Actions checks for pull requests and releases, including an image smoke test with synthetic OCR.
+- Improved paper background whitening in color and grayscale scans.
+
 ### 1.4.0
 
 - Moved the web interface, scanner button service, SANE proxy, and OCR worker into one Docker Compose service.
@@ -53,17 +59,17 @@ Successful jobs discard their raw pages and settings snapshots. At startup and a
 
 ## Install on a Raspberry Pi
 
-Connect the iX500 by USB and run these commands on a Pi with Raspberry Pi OS or Debian 13 (Trixie).
+Connect the iX500 by USB and run these commands on a Pi with 64-bit Raspberry Pi OS or Debian 13 (Trixie). Published images are available for `linux/arm64`.
 
 ```sh
 sudo apt update
 sudo apt install -y git
-git clone https://github.com/daphink/Scansnap-Pi.git
+git clone --branch v1.4.1 https://github.com/daphink/Scansnap-Pi.git
 cd Scansnap-Pi
 sudo bash deploy/install.sh
 ```
 
-The installer adds any missing Docker packages, configures USB access, builds the image, and starts the container. On first startup the container generates a web password and a self-signed TLS certificate.
+The installer adds any missing Docker packages, configures USB access, pulls the matching image from [Docker Hub](https://hub.docker.com/r/daphink/scansnap-pi), and starts the container. On first startup the container generates a web password and a self-signed TLS certificate.
 
 1. As an administrator on the Pi, read the password in `/etc/scansnap/web.env` and sign in at `https://<pi-hostname>:8080/`. Under **Settings**, enter the Nextcloud URL, user, and app password. The Nextcloud connection test checks the target folder with a temporary file.
 2. Use the scanner check to verify that the container can see the iX500. Load paper for a test scan to create a local PDF with OCR. Use the Nextcloud scan action to upload the finished document.
@@ -78,18 +84,26 @@ The web interface shows up to 120 timestamped entries from button and web scans,
 
 ## Update
 
-On the Pi, run `sudo bash deploy/install.sh --update` from an up-to-date checkout. The installer tries to restart the previous Docker release if the new container fails verification.
+On the Pi, fetch tags and check out the release you want to install. Use the matching Git tag for the installer and image.
 
-From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
+```sh
+git fetch --tags
+git switch --detach v1.4.1
+sudo bash deploy/install.sh --update
+```
+
+A failed image download leaves the running container in service. After switching, the installer checks HTTPS and, if connected, verifies discovery of the iX500 through `net:localhost:fujitsu:`. If verification fails, it tries to restore the previous local image. Settings, credentials, and certificates live in `/etc/scansnap` on the host. The queue, logs, and latest test PDF live under `/var/lib/scansnap`.
+
+### Deploy a development checkout
+
+Use `sudo bash deploy/install.sh --build` for a fresh installation built from source, or `sudo bash deploy/install.sh --update --build` for an existing installation. From a Mac checkout, use the following commands with an SSH alias named `scansnap-pi` and passwordless `sudo -n` on the Pi.
 
 ```sh
 bash deploy/update.sh --check
 bash deploy/update.sh
 ```
 
-The SSH updater copies the working versions of Git-tracked deployment and application files. The installer holds the shared scan lock and defers the update while paper is feeding or a job is waiting or being processed.
-
-The container preserves settings, credentials, and the certificate in `/etc/scansnap` on the host. The queue, logs, and latest test PDF live under `/var/lib/scansnap`. After startup the installer checks HTTPS and verifies discovery through `net:localhost:fujitsu:` if an iX500 is connected.
+The SSH updater copies the working versions of Git-tracked deployment and application files and builds them on the Pi. Both update paths hold the shared scan lock and defer the update while paper is feeding or a job is waiting or being processed.
 
 ### Moving from a native installation
 
@@ -124,8 +138,26 @@ For local tests, create a Python virtual environment, install `requirements.txt`
 
 The button pattern in [scanbd.conf](deploy/scanbd.conf) is `^scan.*`. Use `scanimage -A` in the container to inspect the backend’s available options.
 
+## Publish a release
+
+The [Docker image workflow](.github/workflows/docker.yml) runs the source tests and the synthetic image smoke test on an ARM64 runner for pull requests and pushes to `main`. A stable tag in the form `vX.Y.Z` on `main` triggers publication after the same checks pass.
+
+Create the public Docker Hub repository `daphink/scansnap-pi` and save a Docker Hub personal access token with **Read & Write** permissions as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. Update `VERSION` and the release notes on `main`, then tag that commit and push the tag.
+
+```sh
+version=$(cat VERSION)
+git tag -a "v$version" -m "ScanSnap Pi $version"
+git push origin "v$version"
+```
+
+The workflow publishes `daphink/scansnap-pi:X.Y.Z` and moves `latest` to the newest published version. The installer uses the versioned tag.
+
 ## Privacy and hardware testing
 
 When `LLM_URL` is configured, the application sends OCR text to that endpoint to generate a title.
 
 On an ARM64 Raspberry Pi with Debian 13, the container detected the iX500 through `net:localhost:fujitsu`. A duplex test through the authenticated web API captured two pages. The worker produced a searchable two-page PDF that was downloaded through the web interface. Hardware testing of the physical scan button and scanner reconnection inside a running container is pending.
+
+## License
+
+The ScanSnap Pi project code is licensed under the [MIT License](LICENSE). Packages included in the Docker image retain their respective licenses.

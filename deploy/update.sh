@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mode=--update
+mode='--update --build'
 case "$#:${1:-}" in
   0:) ;;
   1:--check) mode=--check ;;
@@ -12,7 +12,7 @@ case "$#:${1:-}" in
 esac
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
-git ls-files --cached -z -- VERSION requirements.txt deploy scansnap ui Dockerfile .dockerignore compose.yaml docker |
+git ls-files --cached -z -- LICENSE VERSION requirements.txt deploy scansnap ui Dockerfile .dockerignore compose.yaml docker |
   while IFS= read -r -d '' file; do
     if [ -f "$file" ]; then printf '%s\0' "$file"; fi
   done | COPYFILE_DISABLE=1 tar --format=ustar -czf "$archive" --null -T -

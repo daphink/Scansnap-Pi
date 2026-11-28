@@ -1,5 +1,8 @@
 FROM debian:trixie-slim
 
+LABEL org.opencontainers.image.source="https://github.com/daphink/Scansnap-Pi" \
+      org.opencontainers.image.licenses="MIT"
+
 ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update \
@@ -15,7 +18,7 @@ RUN python3 -m venv --system-site-packages venv && venv/bin/pip install --no-cac
 
 COPY scansnap/*.py scansnap/*.sh ./
 COPY ui/ ./ui/
-COPY VERSION ./
+COPY LICENSE VERSION ./
 COPY deploy/scanbd.conf /etc/scanbd/scanbd.conf
 COPY deploy/config.env.example ./config.env.example
 COPY deploy/scansnap-reset.py /usr/local/sbin/scansnap-reset
@@ -23,7 +26,7 @@ COPY deploy/scansnap-reset.sudoers /etc/sudoers.d/scansnap-reset
 COPY docker/entrypoint.sh /usr/local/sbin/scansnap-entrypoint
 COPY docker/usb-monitor.py /usr/local/lib/scansnap/usb-monitor.py
 RUN chmod 755 /opt/scansnap ui ui/locales /usr/local/lib/scansnap \
-    && chmod 644 *.py VERSION config.env.example ui/*.* ui/locales/*.json /etc/scanbd/scanbd.conf /usr/local/lib/scansnap/usb-monitor.py \
+    && chmod 644 *.py LICENSE VERSION config.env.example ui/*.* ui/locales/*.json /etc/scanbd/scanbd.conf /usr/local/lib/scansnap/usb-monitor.py \
     && chmod 755 scan.sh scan-button.sh /usr/local/sbin/scansnap-reset /usr/local/sbin/scansnap-entrypoint \
     && chmod 440 /etc/sudoers.d/scansnap-reset && visudo -cf /etc/sudoers.d/scansnap-reset \
     && rm -f /var/lib/dbus/machine-id /etc/machine-id \

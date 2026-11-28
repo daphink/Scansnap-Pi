@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !VERSION
+!LICENSE
 !deploy/
 !deploy/config.env.example
 !deploy/scanbd.conf
