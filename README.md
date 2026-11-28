@@ -169,7 +169,9 @@ The workflow publishes `daphink/scansnap-pi:X.Y.Z` and moves `latest` to the new
 
 When `LLM_URL` is configured, the application sends OCR text to that endpoint to generate a title.
 
-On an ARM64 Raspberry Pi with Debian 13, the container detected the iX500 through `net:localhost:fujitsu`. A duplex test through the authenticated web API captured two pages. The worker produced a searchable two-page PDF that was downloaded through the web interface. Hardware testing of the physical scan button and scanner reconnection inside a running container is pending.
+On an ARM64 Raspberry Pi with Debian 13, the container detected the iX500 through `net:localhost:fujitsu`. A duplex test through the authenticated web API captured two pages. The worker produced a searchable two-page PDF that was downloaded through the web interface.
+
+On 1.6.0, the SANE proxy found the iX500 after a USB disconnect and reconnect. The physical scan button required a container restart to work again. After the restart, a physical button test using the no-upload path produced a searchable one-page PDF. [USB reconnection follow-up](https://github.com/daphink/Scansnap-Pi/issues/16)
 
 ## License
 
