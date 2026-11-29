@@ -6,12 +6,18 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete older Docker Hub release tags
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.ref_type == 'tag' && 'docker-hub-release' || github.run_id }}
+  group: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'docker-hub-release' || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -20,6 +26,7 @@ env:
 
 jobs:
   docker:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -118,3 +125,26 @@ jobs:
           esac
           docker image tag "$versioned_image" "$latest_image"
           docker image push "$latest_image"
+
+  retention:
+    needs: docker
+    if: ${{ !cancelled() && ((github.ref_type == 'tag' && needs.docker.result == 'success') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Keep the two newest stable Docker Hub releases
+        env:
+          DOCKERHUB_CLEANUP_TOKEN: ${{ secrets.DOCKERHUB_CLEANUP_TOKEN || secrets.DOCKERHUB_TOKEN }}
+          APPLY_RETENTION: ${{ github.event_name == 'push' || inputs.apply }}
+        run: |
+          args=()
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            args+=(--published-version "$(cat VERSION)")
+          fi
+          if [ "$APPLY_RETENTION" = true ]; then
+            args+=(--apply)
+          fi
+          python3 .github/scripts/dockerhub-retention.py "${args[@]}"

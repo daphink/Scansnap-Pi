@@ -109,7 +109,7 @@ Mount the entire configuration and data directories so the container can write s
 
 ## Update
 
-In the web interface, check that the scanner is idle and the queue has no waiting or processing jobs. Change the image tag in `compose.yaml` and run `docker compose up -d` from the project directory. The two mounted folders persist. To return to an earlier release that supports this Compose setup, set its tag and run the same command.
+In the web interface, check that the scanner is idle and the queue has no waiting or processing jobs. Change the image tag in `compose.yaml` and run `docker compose up -d` from the project directory. The two mounted folders persist. To roll back, select the previous release tag and run the same command. Docker Hub retains the two newest stable releases.
 
 When updating a standalone installation from 1.5.0, change the saved Compose port mapping from `"8080:8080"` to `"443:8080"` before running `docker compose up -d`. Check that port 443 is available on the Pi. After the update, open `https://<pi-hostname>/`. If another service uses port 443, keep your existing host port and include it in the URL.
 
@@ -167,7 +167,9 @@ git tag -a "v$version" -m "ScanSnap Pi $version"
 git push origin "v$version"
 ```
 
-The workflow publishes `daphink/scansnap-pi:X.Y.Z` and moves `latest` to the newest published version.
+The workflow publishes `daphink/scansnap-pi:X.Y.Z`, moves `latest` to the newest published version, and deletes stable version tags older than the two newest. Give the cleanup step a Docker Hub personal access token with **Read, Write, Delete** permissions through the `DOCKERHUB_CLEANUP_TOKEN` repository secret. If the publishing token already has delete permission, the cleanup step can use `DOCKERHUB_TOKEN`.
+
+To preview retention without publishing an image, run the **Docker image** workflow on `main` from GitHub Actions. Enable **Delete older Docker Hub release tags** to apply the policy manually.
 
 ## Privacy and hardware testing
 
