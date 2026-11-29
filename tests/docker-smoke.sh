@@ -6,13 +6,15 @@ box=$(docker run -d --network none --hostname scansnap-pi --add-host scansnap-pi
   --tmpfs /var/lib/scansnap -e SCANNER_GID=105 -e SCANSNAP_UID=62000 -e SCANSNAP_GID=62000 \
   -e SANED_UID=62001 -e SANED_GID=62001 "$image")
 trap 'docker rm -f "$box" >/dev/null' EXIT
+scanbd_registered() {
+  docker exec "$box" runuser -u saned -- dbus-send --system --print-reply \
+    --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames | grep -F 'de.kmux.scanbd.server'
+}
 for _ in {1..30}; do
-  if docker exec "$box" pgrep -x inetd >/dev/null 2>&1; then break; fi
+  if scanbd_registered >/dev/null 2>&1; then break; fi
   sleep 1
 done
-
-docker exec "$box" runuser -u saned -- dbus-send --system --print-reply \
-  --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames | grep -F 'de.kmux.scanbd.server'
+scanbd_registered
 # Record the arguments from the real button wrapper in this disposable container.
 docker exec -i "$box" sh -c 'cat > /opt/scansnap/scan.sh' <<'STUB'
 #!/bin/bash

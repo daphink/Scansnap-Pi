@@ -58,17 +58,15 @@ for _ in {1..50}; do
   sleep 0.1
 done
 runuser -u saned -- dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null
-SANE_CONFIG_DIR=/etc/scanbd /usr/sbin/scanbd -f -c /etc/scanbd/scanbd.conf &
-scanner_pid=$!
+python3 /usr/local/lib/scansnap/usb-monitor.py &
+monitor_pid=$!
 /usr/sbin/inetd -i /etc/inetd.conf &
 inetd_pid=$!
-python3 /usr/local/lib/scansnap/usb-monitor.py "$scanner_pid" &
-monitor_pid=$!
 "${as_app[@]}" /opt/scansnap/venv/bin/python /opt/scansnap/web.py &
 web_pid=$!
 (umask 0007; exec "${as_app[@]}" /opt/scansnap/venv/bin/python /opt/scansnap/scan_queue.py worker) &
 worker_pid=$!
-services=("$bus_pid" "$scanner_pid" "$inetd_pid" "$monitor_pid" "$web_pid" "$worker_pid")
+services=("$bus_pid" "$inetd_pid" "$monitor_pid" "$web_pid" "$worker_pid")
 trap 'kill "${services[@]}" 2>/dev/null || true; wait || true' EXIT
 trap 'exit 0' TERM INT
 wait -n "${services[@]}" || true

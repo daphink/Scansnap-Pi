@@ -16,6 +16,10 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Version history
 
+### 1.6.1
+
+- Restarted the scan button service when the iX500 reconnects so it can find the new USB device. The web service and OCR worker keep running.
+
 ### 1.6.0
 
 - Published the web interface on standard HTTPS port 443 in both Compose configurations.
@@ -82,7 +86,7 @@ Use a Pi running 64-bit Raspberry Pi OS or Debian 13 (Trixie) with Docker Engine
 
 As an administrator on the Pi, create the `scanner` group if it is missing. Save the [iX500 udev rule](deploy/99-scansnap-iX500.rules) as `/etc/udev/rules.d/99-scansnap-iX500.rules`, run `sudo udevadm control --reload-rules`, then connect or reconnect the scanner. Use the numeric group ID from `getent group scanner` in the Compose `.env` file.
 
-The rule grants the group access to USB device `04c5:132b`. Docker mounts `/dev/bus/usb` so the container can handle changing device numbers. The container watches for the iX500 to reconnect and asks `scanbd` to discover it again. The SANE proxy listens on the container’s loopback interface.
+The rule grants the group access to USB device `04c5:132b`. Docker mounts `/dev/bus/usb` so the container can handle changing device numbers. When the iX500 USB device changes, the container restarts `scanbd` once the scan lock is free. The SANE proxy listens on the container’s loopback interface.
 
 **Cancel scan** asks for confirmation, then stops the registered process group for the current capture. Remove any remaining paper from the feeder by hand. The privileged helper is limited to this action. Jobs already in the queue continue processing.
 
@@ -172,6 +176,8 @@ When `LLM_URL` is configured, the application sends OCR text to that endpoint to
 On an ARM64 Raspberry Pi with Debian 13, the container detected the iX500 through `net:localhost:fujitsu`. A duplex test through the authenticated web API captured two pages. The worker produced a searchable two-page PDF that was downloaded through the web interface.
 
 On 1.6.0, the SANE proxy found the iX500 after a USB disconnect and reconnect. The physical scan button required a container restart to work again. After the restart, a physical button test using the no-upload path produced a searchable one-page PDF. [USB reconnection follow-up](https://github.com/daphink/Scansnap-Pi/issues/16)
+
+On 1.6.1, `scanbd` opened the new USB device after reconnecting the iX500, and SANE listed it through the loopback proxy. The container, web service, and OCR worker kept running. A physical button press after reconnecting produced a searchable one-page PDF using the no-upload path.
 
 ## License
 

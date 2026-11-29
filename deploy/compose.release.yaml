@@ -2,7 +2,7 @@ name: scansnap-pi
 
 services:
   scansnap:
-    image: ${SCANSNAP_IMAGE:-daphink/scansnap-pi:1.6.0}
+    image: ${SCANSNAP_IMAGE:-daphink/scansnap-pi:1.6.1}
     hostname: ${TLS_HOST:-scansnap-pi}
     restart: unless-stopped
     stop_grace_period: 30s
