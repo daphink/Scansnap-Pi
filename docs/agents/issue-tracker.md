@@ -18,6 +18,12 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into `daphink/Scansnap-Pi`.
 
+## Tasks from `grill-with-docs`
+
+Once the user confirms the outcome of the session, publish the agreed actionable tasks directly to GitHub using `gh`. Check both open and closed issues first. Reuse the matching issue or create one if none exists, then return the issue links. Put task specifications in the issue body and link any relevant ADR or glossary entry.
+
+When the agreed scope includes historical tasks, link the commits or releases that verify completion and close those issues as completed. Keep pending tasks open.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

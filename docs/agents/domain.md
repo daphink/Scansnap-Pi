@@ -18,7 +18,8 @@ This is a single-context repository:
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-└── src/
+├── scansnap/
+└── ui/
 ```
 
 ## Use the glossary's vocabulary

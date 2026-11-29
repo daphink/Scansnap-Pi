@@ -57,7 +57,7 @@ On the Pi, inspect Docker health and use `sudo -n docker exec scansnap-pi-scansn
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues for `daphink/Scansnap-Pi`. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues for `daphink/Scansnap-Pi`. When the user confirms the outcome of `grill-with-docs`, publish the agreed tasks directly to GitHub. See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 
