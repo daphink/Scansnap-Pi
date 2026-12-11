@@ -87,7 +87,7 @@
   "profile.blankDetail": "Nur Seiten, auf denen nach der Bereinigung keine Markierung bleibt",
   "profile.autoHint": "Farbe, Graustufen oder Schwarzweiß je Seite",
   "profile.colorHint": "Farbscan mit sauberem Papierhintergrund",
-  "profile.autoDetail": "Erkennung pro Seite · unsichere Seiten bleiben Graustufen",
+  "profile.autoDetail": "Erkennung pro Seite · Schwarzweiß nur für klar gedruckte Seiten, sonst Farbe oder Graustufen",
   "profile.storage": "Speicherstufe",
   "profile.storageCompact": "Kompakt",
   "profile.storageBalanced": "Ausgewogen",

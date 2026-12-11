@@ -87,7 +87,7 @@
   "profile.blankDetail": "Tylko strony, na których po oczyszczeniu nie pozostaje żaden ślad",
   "profile.autoHint": "Kolor, odcienie szarości lub tryb czarno-biały dla każdej strony",
   "profile.colorHint": "Skan kolorowy z czystym tłem papieru",
-  "profile.autoDetail": "Wykrywanie dla każdej strony · W razie wątpliwości strona pozostaje w odcieniach szarości",
+  "profile.autoDetail": "Wykrywanie dla każdej strony · Czerń i biel tylko dla wyraźnie wydrukowanych stron, w pozostałych kolor lub odcienie szarości",
   "profile.storage": "Poziom zapisu",
   "profile.storageCompact": "Kompaktowy",
   "profile.storageBalanced": "Zrównoważony",
