@@ -6,6 +6,7 @@ path with given scan settings, and assert only on the produced PDF. See test_pip
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
 
-REQUIRED_TOOLS = ("tesseract", "ocrmypdf", "pdfinfo", "pdftotext")
+REQUIRED_TOOLS = ("tesseract", "ocrmypdf", "pdfinfo", "pdftotext", "pdftoppm")
 MM_PER_INCH = 25.4
 RENDER_DPI = 100  # Resolution for rendered-page measurements; boxes are given in mm.
 
@@ -111,7 +112,8 @@ def skewed(raw: RawPage, degrees: float, paper=None) -> RawPage:
 
 
 def textured(raw: RawPage, amplitude=12) -> RawPage:
-    """Gaussian grain with the given standard deviation, like paper texture and sensor noise."""
+    """Gaussian grain with the given standard deviation, like paper texture and sensor noise.
+    The grain is random per call; assert on statistics, not on exact pixels."""
     noise = Image.effect_noise(raw.image.size, amplitude)
     if raw.image.mode == "RGB":
         noise = Image.merge("RGB", (noise, noise, noise))
@@ -123,7 +125,7 @@ def photo(raw: RawPage, box_mm, color=True) -> RawPage:
     image = raw.image.copy()
     left, top, right, bottom = mm_box(box_mm, raw.dpi)
     width, height = right - left, bottom - top
-    across = Image.linear_gradient("L").resize((width, height)).rotate(90)
+    across = Image.linear_gradient("L").rotate(90).resize((width, height))
     down = Image.linear_gradient("L").resize((width, height))
     if image.mode == "RGB":
         patch = Image.merge("RGB", (across, down, ImageChops.invert(across))) if color else across.convert("RGB")
@@ -323,6 +325,13 @@ class PdfPage:
                                str(self.pdf), "-"], capture_output=True, text=True, check=True).stdout
 
 
+    def word_recall(self, words) -> float:
+        """Share of the given words found as whole words in the page's text layer."""
+        found = set(re.findall(r"\w+", self.text.upper()))
+        words = [word.upper() for word in words]
+        return sum(word in found for word in words) / len(words) if words else 1.0
+
+
 @dataclass
 class WorkerResult:
     pdf: Path
@@ -343,7 +352,10 @@ def run_worker(raw_pages: list[RawPage], directory: Path, **settings: str) -> Wo
     for index, page in enumerate(raw_pages, start=1):
         page.image.save(scan_dir / f"p{index:04d}.pnm", "PPM")
     resolutions = {page.dpi for page in raw_pages}
-    env = {**os.environ, "SCAN_RESOLUTION": str(max(resolutions, default=300)), **settings}
+    # Only the given settings count: drop scan, OCR, LLM and upload settings from the environment.
+    inherited = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("SCAN_", "BLANK_", "OCR_", "LLM_", "NEXTCLOUD_"))}
+    env = {**inherited, "SCAN_RESOLUTION": str(max(resolutions, default=300)), **settings}
     output = directory / "result.pdf"
     started = time.monotonic()
     process = subprocess.run([sys.executable, str(worker_path()), str(scan_dir), "--no-upload",
@@ -363,6 +375,12 @@ class PipelineTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         missing = missing_requirements()
+        if missing:
+            skip_or_fail(missing)
+
+    def requireTools(self, *tools: str):
+        """For tests that need more than the base tools, e.g. self.requireTools("jbig2")."""
+        missing = missing_requirements(tools)
         if missing:
             skip_or_fail(missing)
 

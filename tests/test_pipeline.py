@@ -16,6 +16,7 @@ class WorkerPipelineTest(PipelineTestCase):
                                  SCAN_MODE="Gray")
         self.assertPageCount(result, 1)
         self.assertTextContains(result.pages[0], ["INVOICE", "4711", "PAYMENT"])
+        self.assertEqual(result.pages[0].word_recall(["invoice", "due", "absent", "missing"]), 0.5)
 
     def test_gray_page_keeps_sheet_size(self):
         result = self.run_worker([text_page(body_lines())], SCAN_MODE="Gray")

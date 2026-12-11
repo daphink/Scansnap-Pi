@@ -75,3 +75,10 @@ with tempfile.TemporaryDirectory() as name:
     assert target.read_bytes().startswith(b"%PDF-")
     assert "DOCUMENT" in subprocess.check_output(["pdftotext", str(target), "-"], text=True).upper()
 PY
+
+# Run the page processing worker end to end on synthetic pages with the image's OCR tools.
+(cd "$(dirname "$0")" && tar -cf - pipeline.py test_pipeline*.py) | docker exec -i "$box" sh -c \
+  'mkdir -p /tmp/scansnap-tests && tar -C /tmp/scansnap-tests --no-same-owner --warning=no-unknown-keyword -xf - \
+   && chmod -R a+rX /tmp/scansnap-tests'
+docker exec -w /tmp "$box" runuser -u scansnap -- env SCANSNAP_PIPELINE_REQUIRED=1 SCANSNAP_WORKER=/opt/scansnap/process.py \
+  /opt/scansnap/venv/bin/python -m unittest discover -s /tmp/scansnap-tests -p 'test_pipeline*.py' -v

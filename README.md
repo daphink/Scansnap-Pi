@@ -145,13 +145,15 @@ curl -k --max-time 5 https://127.0.0.1/api/session
 
 Docker regularly checks the HTTPS endpoint. The per-job `process.log` under `data/queue/` shows processing details. The web interface displays raw diagnostic entries as recorded and translates queue statuses into the selected language. The web service accepts up to 16 simultaneous connections. The TLS handshake and HTTP headers share a five-second timeout.
 
-Run the isolated image test from a checkout on the Pi to check D-Bus, device selection by the button script, HTTPS login, and OCR on a synthetic document.
+Run the isolated image test from a checkout on the Pi to check D-Bus, device selection by the button script, HTTPS login, and OCR on a synthetic document. It also runs the page processing pipeline tests inside the image.
 
 ```sh
 sudo bash tests/docker-smoke.sh "$(sudo docker inspect -f '{{.Image}}' scansnap-pi-scansnap-1)"
 ```
 
 For local tests, create a Python virtual environment, install `requirements.txt`, and run `python3 -m unittest discover -s tests -v`. The suite covers queue behavior, color classification, paper whitening, translation, and HTTPS. The HTTPS tests use OpenSSL, a loopback port, and temporary credentials.
+
+The pipeline tests (`tests/test_pipeline*.py`) generate synthetic raw pages, run the page processing worker on them without uploading, and check the resulting PDF: page count and size, image encoding and page mode, text layer, bytes per page, and measurements on the rendered page. A baseline test prints the current output for text, grayscale, color and mixed pages in each scan mode. These tests need Tesseract, OCRmyPDF, Poppler and pikepdf, so they skip locally when those are missing. The image smoke test runs them with the image's tools and fails instead of skipping.
 
 The button pattern in [scanbd.conf](deploy/scanbd.conf) is `^scan.*`. Use `scanimage -A` in the container to inspect the backend’s available options.
 
