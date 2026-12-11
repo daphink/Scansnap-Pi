@@ -82,10 +82,7 @@ class PaperWhiteningTest(unittest.TestCase):
                         self.assertEqual(result.mode, "RGB")
                         self.assertEqual(set(result.getdata()), {(255, 255, 255), *inks})
                         self.assertAlmostEqual(result.info["dpi"][0], 200, places=1)
-                        if mode == "Color":
-                            self.assertEqual(result.size, image.size)
-                        else:
-                            self.assertLess(result.width, image.width)
+                        self.assertEqual(result.size, image.size)  # No content crop, also in Auto
 
     def test_disabled_smoothing_preserves_pixels_in_both_profiles(self):
         with TemporaryDirectory() as directory:
