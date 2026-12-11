@@ -54,6 +54,33 @@ class QueueTests(unittest.TestCase):
         self.assertNotIn("test-secret", (first / "job.json").read_text())
         self.assertEqual((first / "environment.json").stat().st_mode & 0o777, 0o660)
 
+    def test_keep_raw_scans_stores_test_scan_pages_outside_the_queue(self):
+        raw = self.root / "raw"
+        replacement = patch.object(queue, "RAW_DIR", raw)
+        replacement.start()
+        self.addCleanup(replacement.stop)
+        self.config.write_text("SCAN_MODE=Auto\nSCAN_KEEP_RAW=1\nNEXTCLOUD_APP_PASSWORD='test-secret'\n")
+        self.enqueue("upload", kind="upload")
+        self.assertFalse(raw.exists(), "Normal scans must not keep raw pages")
+
+        test = self.enqueue("test", kind="test")
+        (kept,) = raw.iterdir()
+        self.assertEqual((kept / "p0001.pnm").read_bytes(), b"mock page")
+        settings = json.loads((kept / "settings.json").read_text())
+        self.assertEqual(settings["SCAN_MODE"], "Auto")
+        self.assertNotIn("test-secret", (kept / "settings.json").read_text())
+        with patch.object(queue.subprocess, "Popen") as run:
+            run.return_value.wait.return_value = 0
+            queue.process_job(next(job for job in queue.jobs() if job["id"] == test.name))
+        queue.write_json(test / "job.json", dict(queue.jobs()[-1], finished_at=1))
+        queue.prune_finished_jobs(queue.jobs())
+        self.assertFalse(test.exists())
+        self.assertEqual((kept / "p0001.pnm").read_bytes(), b"mock page")
+
+        self.config.write_text("SCAN_MODE=Auto\nSCAN_KEEP_RAW=0\n")
+        self.enqueue("second-test", kind="test")
+        self.assertEqual(len(list(raw.iterdir())), 1)
+
     def test_update_readiness_tracks_worker_states(self):
         directory = self.enqueue()
         job = queue.jobs()[0]

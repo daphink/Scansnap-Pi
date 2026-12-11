@@ -25,6 +25,7 @@ const defaults = {
   scan_page_width: "210",
   scan_page_height: "297",
   blank_stddev: "6",
+  scan_keep_raw: "0",
   nextcloud_url: "",
   nextcloud_user: "",
   nextcloud_folder: "Scans",
@@ -189,6 +190,7 @@ function ConfigPage() {
       scan_page_width: data.scan_page_width || defaults.scan_page_width,
       scan_page_height: data.scan_page_height || defaults.scan_page_height,
       blank_stddev: data.blank_stddev || defaults.blank_stddev,
+      scan_keep_raw: data.scan_keep_raw || defaults.scan_keep_raw,
       nextcloud_folder: data.nextcloud_folder || defaults.nextcloud_folder,
     });
     setPasswordConfigured(data.nextcloud_password_set);
@@ -520,6 +522,7 @@ function ConfigPage() {
                   ${React.createElement(RangeField, { label: t("profile.blankThreshold"), value: config.blank_stddev, disabled: Number(config.blank_stddev) === 0, onChange: value => update("blank_stddev", value) })}
                   ${React.createElement(NumberField, { label: t("profile.width"), suffix: "mm", value: config.scan_page_width, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_width", value) })}
                   ${React.createElement(NumberField, { label: t("profile.height"), suffix: "mm", value: config.scan_page_height, disabled: config.scan_auto_paper !== "0", onChange: value => update("scan_page_height", value) })}
+                  <div className="col-span-2 rounded-lg border border-white/10 bg-zinc-950/30 px-3">${React.createElement(Toggle, { checked: config.scan_keep_raw === "1", onChange: event => update("scan_keep_raw", event.target.checked ? "1" : "0"), label: t("profile.keepRaw"), detail: t("profile.keepRawDetail") })}</div>
                 </div>
               </section>
 
