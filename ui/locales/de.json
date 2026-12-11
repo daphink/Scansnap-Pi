@@ -84,7 +84,7 @@
   "profile.duplex": "Duplex-Scan",
   "profile.bothSides": "Vorder- und Rückseite",
   "profile.removeBlank": "Leerseiten entfernen",
-  "profile.blankDetail": "Bildinhalt und Texterkennung",
+  "profile.blankDetail": "Nur Seiten, auf denen nach der Bereinigung keine Markierung bleibt",
   "profile.autoHint": "Farbe, Graustufen oder Schwarzweiß je Seite",
   "profile.colorHint": "Farbscan mit sauberem Papierhintergrund",
   "profile.autoDetail": "Erkennung pro Seite · unsichere Seiten bleiben Graustufen",

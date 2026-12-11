@@ -84,7 +84,7 @@
   "profile.duplex": "Double-sided scanning",
   "profile.bothSides": "Front and back",
   "profile.removeBlank": "Remove blank pages",
-  "profile.blankDetail": "Uses image content and text recognition",
+  "profile.blankDetail": "Only pages where no mark remains after cleanup",
   "profile.autoHint": "Color, grayscale or black and white for each page",
   "profile.colorHint": "Color scan with a clean paper background",
   "profile.autoDetail": "Detected per page · Uncertain pages stay in grayscale",
