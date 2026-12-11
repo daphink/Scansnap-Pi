@@ -31,6 +31,9 @@ DOC_TYPES = [
     "Lohnabrechnung", "Gehaltsabrechnung", "Versicherung", "Angebot", "Quittung",
     "Beleg", "Bestätigung", "Mitteilung", "Steuer", "Befund", "Rezept", "Zeugnis",
 ]
+# Storage level -> JPEG quality of color and grayscale Page images. Resolution is the same in
+# every level, and black-and-white pages are always stored as lossless JBIG2.
+STORAGE_LEVELS = {"compact": 70, "balanced": 85, "maximum": 95}
 STOP = re.compile(r"^(seite|page|tel|fax|e-?mail|www|iban|bic|ust|steuer-?nr|datum|\d)", re.I)
 
 
@@ -72,19 +75,57 @@ def is_blank(path: Path) -> bool:
     return dark_ink_ratio < 0.0005
 
 
+def storage_level() -> str:
+    level = os.environ.get("SCAN_STORAGE_LEVEL", "balanced")
+    if level not in STORAGE_LEVELS:
+        print(f"Unknown storage level {level!r}. Using balanced.", file=sys.stderr)
+        return "balanced"
+    return level
+
+
+def encode_page_images(pdf_path: Path, quality: int, subsampling: str) -> None:
+    """Store every color and grayscale image as JPEG once, at the given quality.
+
+    OCRmyPDF keeps images lossless (and bilevel images as lossless JBIG2), so this is the
+    only lossy step. Bilevel, indexed and masked images are left unchanged.
+    """
+    import io
+    import pikepdf
+
+    with pikepdf.Pdf.open(pdf_path, allow_overwriting_input=True) as pdf:
+        for page in pdf.pages:
+            for _, image in page.images.items():
+                if image.get("/SMask") is not None or image.get("/Mask") is not None:
+                    continue
+                picture = pikepdf.PdfImage(image)
+                if picture.bits_per_component != 8 or picture.indexed or picture.mode not in {"L", "RGB"}:
+                    continue
+                if picture.filters != ["/FlateDecode"]:
+                    continue
+                buffer = io.BytesIO()
+                picture.as_pil_image().save(buffer, format="JPEG", quality=quality,
+                                            subsampling=subsampling, optimize=True)
+                image.write(buffer.getvalue(), filter=pikepdf.Name.DCTDecode)
+                if "/DecodeParms" in image:
+                    del image["/DecodeParms"]
+        pdf.save(pdf_path)
+
+
 def build_pdf(pages, out: Path):
     raw = out.with_suffix(".raw.pdf")
     raw.write_bytes(img2pdf.convert([str(p) for p in pages]))
-    scan_mode = os.environ.get("SCAN_MODE", "Color")
-    image_compression = "jpeg" if scan_mode in {"Gray", "Color", "Auto"} else "lossless"
+    level = storage_level()
+    # Keep images lossless through OCRmyPDF; Ghostscript would otherwise pick its own JPEG quality.
     subprocess.run(
         ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--rotate-pages",
          "--rotate-pages-threshold", "8",
-         "--optimize", "2", "--output-type", "pdfa-2", "--pdfa-image-compression", image_compression,
-         "--jpeg-quality", "82", str(raw), str(out)],
+         "--optimize", "1", "--output-type", "pdfa-2", "--pdfa-image-compression", "lossless",
+         str(raw), str(out)],
         check=True,
     )
     raw.unlink()
+    encode_page_images(out, STORAGE_LEVELS[level], "4:4:4" if level == "maximum" else "4:2:0")
+    print(f"Storage level: {level}")
 
 
 def classify_auto_page(page: Path | Image.Image) -> str:
@@ -155,8 +196,7 @@ def binarise_lineart(image: Image.Image, threshold: int) -> Image.Image:
 
 
 def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
-    mode = os.environ.get("SCAN_MODE", "Color")
-    smooth = os.environ.get("SCAN_SMOOTH_BACKGROUND", os.environ.get("SCAN_REMOVE_BACKGROUND", "1")) == "1"
+    mode = os.environ.get("SCAN_MODE", "Auto")
     output_dir.mkdir(parents=True, exist_ok=True)
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
     prepared_pages = []
@@ -168,7 +208,7 @@ def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
             if profile == "Lineart":
                 # Fixed Lineart captures grayscale; 150 matches the former scanner threshold.
                 prepared = binarise_lineart(prepared, 180 if mode == "Auto" else 150)
-            elif smooth:
+            else:
                 prepared = whiten_paper(prepared)
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))

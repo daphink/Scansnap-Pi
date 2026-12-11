@@ -153,7 +153,7 @@ class WebServerTest(HTTPSFixture):
         self.assertTrue(cookie["secure"] and cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Strict")
         session = {"Cookie": f"{cookie.key}={cookie.value}", "Origin": f"https://localhost:{self.port}"}
-        settings = {"scan_mode": "Gray", "scan_smooth_background": "0", "nextcloud_password": "local-test-secret"}
+        settings = {"scan_mode": "Gray", "scan_storage_level": "maximum", "nextcloud_password": "local-test-secret"}
         foreign = {**session, "Origin": "https://example.invalid"}
         self.assertEqual(self.request("PUT", "/api/config", settings, foreign)[0], 403)
         self.assertEqual(self.request("PUT", "/api/config", {"scan_mode": "invalid"}, session)[0], 400)
@@ -162,7 +162,7 @@ class WebServerTest(HTTPSFixture):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(json.loads(body)["scan_mode"], "Gray")
-        self.assertEqual(json.loads(body)["scan_smooth_background"], "0")
+        self.assertEqual(json.loads(body)["scan_storage_level"], "maximum")
         self.assertTrue(json.loads(body)["nextcloud_password_set"])
         self.assertNotIn(b"local-test-secret", body)
         self.assertIn("SCAN_MODE=Gray", self.config.read_text())
@@ -209,6 +209,76 @@ class WebServerTest(HTTPSFixture):
                 status, _, body = self.request("POST", "/api/login", {"password": "wrong"}, headers)
                 self.assertEqual(status, 401)
                 self.assertEqual(json.loads(body)["error"], error)
+
+
+class StorageLevelTest(HTTPSFixture):
+    initial_password = "local-test"
+
+    def session(self):
+        status, headers, _ = self.request("POST", "/api/login", {"password": self.initial_password})
+        self.assertEqual(status, 200)
+        cookie = SimpleCookie(headers["Set-Cookie"])["scansnap_session"]
+        return {"Cookie": f"{cookie.key}={cookie.value}", "Origin": f"https://localhost:{self.port}"}
+
+    def restart_with_config(self, content):
+        self.server.terminate()
+        self.server.wait(timeout=5)
+        self.config.write_text(content)
+        self.start_server()
+
+    def test_new_installation_defaults_to_auto_and_balanced(self):
+        self.config.unlink(missing_ok=True)
+        self.restart_with_config((ROOT / "deploy/config.env.example").read_text())
+        config = json.loads(self.request("GET", "/api/config", headers=self.session())[2])
+        self.assertEqual(config["scan_mode"], "Auto")
+        self.assertEqual(config["scan_storage_level"], "balanced")
+        self.assertNotIn("scan_smooth_background", config)
+
+    def test_storage_level_accepts_the_three_levels_only(self):
+        self.restart_with_config("SCAN_MODE=Gray\nSCAN_STORAGE_LEVEL=balanced\n")
+        session = self.session()
+        for level in ("compact", "maximum", "balanced"):
+            with self.subTest(level=level):
+                status, _, body = self.request("PUT", "/api/config", {"scan_storage_level": level}, session)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["config"]["scan_storage_level"], level)
+                self.assertIn(f"SCAN_STORAGE_LEVEL={level}\n", self.config.read_text())
+        for level in ("lossless", "", "Balanced", 85):
+            with self.subTest(level=level):
+                status, _, body = self.request("PUT", "/api/config", {"scan_storage_level": level},
+                                               {**session, "Accept-Language": "en"})
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(body)["error"], "Invalid storage level.")
+        self.assertIn("SCAN_STORAGE_LEVEL=balanced\n", self.config.read_text())
+
+    def test_paper_smoothing_is_no_longer_a_setting(self):
+        self.restart_with_config("SCAN_MODE=Color\nSCAN_STORAGE_LEVEL=compact\n")
+        session = self.session()
+        status, _, body = self.request("PUT", "/api/config", {"scan_smooth_background": "0"}, session)
+        self.assertEqual(status, 200)
+        self.assertNotIn("scan_smooth_background", json.loads(body)["config"])
+        self.assertNotIn("SMOOTH", self.config.read_text())
+
+    def test_old_configuration_is_migrated_on_start(self):
+        for old_mode, new_mode in (("Color", "Auto"), ("Gray", "Gray"), ("Lineart", "Lineart"),
+                                   ("Auto", "Auto"), (None, "Auto")):
+            with self.subTest(mode=old_mode):
+                mode_line = f"SCAN_MODE={old_mode}\n" if old_mode else ""
+                self.restart_with_config(f"{mode_line}SCAN_SMOOTH_BACKGROUND=0\nSCAN_REMOVE_BACKGROUND=1\n"
+                                         "SCAN_RESOLUTION=600\n")
+                saved = self.config.read_text()
+                self.assertIn(f"SCAN_MODE={new_mode}\n", saved)
+                self.assertIn("SCAN_STORAGE_LEVEL=balanced\n", saved)
+                self.assertIn("SCAN_RESOLUTION=600\n", saved)
+                self.assertNotIn("SMOOTH", saved)
+                self.assertNotIn("REMOVE_BACKGROUND", saved)
+                config = json.loads(self.request("GET", "/api/config", headers=self.session())[2])
+                self.assertEqual((config["scan_mode"], config["scan_storage_level"]), (new_mode, "balanced"))
+
+    def test_migration_runs_only_once(self):
+        self.restart_with_config("SCAN_MODE=Color\nSCAN_STORAGE_LEVEL=maximum\nSCAN_SMOOTH_BACKGROUND=1\n")
+        config = json.loads(self.request("GET", "/api/config", headers=self.session())[2])
+        self.assertEqual((config["scan_mode"], config["scan_storage_level"]), ("Color", "maximum"))
 
 
 class CatalogTests(unittest.TestCase):

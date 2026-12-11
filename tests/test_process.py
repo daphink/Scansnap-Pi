@@ -40,7 +40,7 @@ class ColorClassificationTest(unittest.TestCase):
 
 
 class PaperWhiteningTest(unittest.TestCase):
-    def test_grayscale_texture_and_ink_with_smoothing_on_and_off(self):
+    def test_grayscale_texture_is_whitened_and_old_smoothing_settings_are_ignored(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "page.pnm"
@@ -51,14 +51,14 @@ class PaperWhiteningTest(unittest.TestCase):
                 gray.paste(tone, (x * 4, 8, x * 4 + 2, 30))
             for mode in ("Gray", "Auto"):
                 gray.convert("RGB" if mode == "Auto" else "L").save(path)
-                for smooth in ("0", "1"):
-                    with self.subTest(mode=mode, smooth=smooth), patch.dict("os.environ", {
-                        "SCAN_MODE": mode, "SCAN_SMOOTH_BACKGROUND": smooth, "SCAN_RESOLUTION": "300",
-                    }):
+                for old in ({}, {"SCAN_SMOOTH_BACKGROUND": "0"}, {"SCAN_REMOVE_BACKGROUND": "0"}):
+                    with self.subTest(mode=mode, old=old), patch.dict("os.environ", {
+                        "SCAN_MODE": mode, "SCAN_RESOLUTION": "300", **old,
+                    }, clear=True):
                         output, = prepare_pages([path], root / "prepared")
                         with Image.open(output) as result:
                             self.assertEqual(result.mode, "L")
-                            expected = gray.point(lambda v: 255 if v >= 222 else v) if smooth == "1" else gray
+                            expected = gray.point(lambda v: 255 if v >= 222 else v)
                             self.assertEqual(result.tobytes(), expected.tobytes())
 
     def test_texture_and_ink_in_color_profiles(self):
@@ -75,7 +75,7 @@ class PaperWhiteningTest(unittest.TestCase):
             image.save(path)
             for mode in ("Color", "Auto"):
                 with self.subTest(mode=mode), patch.dict("os.environ", {
-                    "SCAN_MODE": mode, "SCAN_RESOLUTION": "200", "SCAN_SMOOTH_BACKGROUND": "1",
+                    "SCAN_MODE": mode, "SCAN_RESOLUTION": "200",
                 }):
                     output, = prepare_pages([path], root / "prepared")
                     with Image.open(output) as result:
@@ -83,20 +83,3 @@ class PaperWhiteningTest(unittest.TestCase):
                         self.assertEqual(set(result.getdata()), {(255, 255, 255), *inks})
                         self.assertAlmostEqual(result.info["dpi"][0], 200, places=1)
                         self.assertEqual(result.size, image.size)  # No content crop, also in Auto
-
-    def test_disabled_smoothing_preserves_pixels_in_both_profiles(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "page.pnm"
-            page = Image.new("RGB", (40, 40), (227, 226, 222))
-            page.paste("red", (10, 10, 20, 20))
-            page.save(path)
-            for mode in ("Color", "Auto"):
-                for settings in ({"SCAN_REMOVE_BACKGROUND": "0"},
-                                 {"SCAN_REMOVE_BACKGROUND": "1", "SCAN_SMOOTH_BACKGROUND": "0"}):
-                    with self.subTest(mode=mode, settings=settings), patch.dict(
-                        "os.environ", {"SCAN_MODE": mode, **settings}, clear=True
-                    ):
-                        output, = prepare_pages([path], root / "prepared")
-                        with Image.open(output) as result:
-                            self.assertEqual(result.tobytes(), page.tobytes())

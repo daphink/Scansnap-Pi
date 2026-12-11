@@ -14,6 +14,7 @@ import signal
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -68,7 +69,7 @@ CONFIG_FIELDS = {
     "NEXTCLOUD_FOLDER": "nextcloud_folder",
     "SCAN_SOURCE": "scan_source",
     "SCAN_MODE": "scan_mode",
-    "SCAN_SMOOTH_BACKGROUND": "scan_smooth_background",
+    "SCAN_STORAGE_LEVEL": "scan_storage_level",
     "SCAN_AUTO_PAPER": "scan_auto_paper",
     "SCAN_RESOLUTION": "scan_resolution",
     "SCAN_PAGE_WIDTH": "scan_page_width",
@@ -80,6 +81,9 @@ CONFIG_FIELDS = {
 RESOLUTIONS = {"200", "300", "600"}
 SOURCES = {"ADF Duplex", "ADF Front"}
 MODES = {"Auto", "Color", "Gray", "Lineart"}
+STORAGE_LEVELS = {"compact", "balanced", "maximum"}
+# Settings from before 1.7.0 that are ignored and removed from config.env.
+LEGACY_KEYS = ("SCAN_SMOOTH_BACKGROUND", "SCAN_REMOVE_BACKGROUND")
 OCR_LANGUAGES = {"deu+eng", "deu", "eng"}
 
 LOCALES_DIR = UI_FILE.parent / "locales"
@@ -148,8 +152,34 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def migrate_config(values: dict[str, str]) -> dict[str, str]:
+    """Bring a configuration from before 1.7.0 to the Storage level settings.
+
+    A missing Storage level marks an old configuration: it gets balanced, and the former
+    default Color becomes Auto. Deliberately chosen Gray and Lineart modes are kept.
+    """
+    values = {key: value for key, value in values.items() if key not in LEGACY_KEYS}
+    if "SCAN_STORAGE_LEVEL" not in values:
+        values["SCAN_STORAGE_LEVEL"] = "balanced"
+        if values.get("SCAN_MODE", "Color") == "Color":
+            values["SCAN_MODE"] = "Auto"
+    return values
+
+
 def read_config() -> dict[str, str]:
-    return read_env_file(CONFIG_FILE)
+    return migrate_config(read_env_file(CONFIG_FILE))
+
+
+def migrate_config_file() -> None:
+    """Save the migrated configuration so button scans use the same settings."""
+    if not CONFIG_FILE.exists():
+        return
+    with _config_lock:
+        current = read_env_file(CONFIG_FILE)
+        migrated = migrate_config(current)
+        if migrated != current:
+            save_config(migrated)
+            print("Migrated config.env to the Storage level setting.", flush=True)
 
 
 _web_credentials = read_env_file(WEB_CONFIG)
@@ -195,9 +225,6 @@ def public_config() -> dict:
     result = {field: values.get(key, "") for key, field in CONFIG_FIELDS.items()}
     result["scan_auto_paper"] = values.get("SCAN_AUTO_PAPER", "1")
     result["scan_keep_raw"] = values.get("SCAN_KEEP_RAW", "0")
-    result["scan_smooth_background"] = values.get(
-        "SCAN_SMOOTH_BACKGROUND", values.get("SCAN_REMOVE_BACKGROUND", "1")
-    )
     result["nextcloud_password_set"] = bool(
         values.get("NEXTCLOUD_APP_PASSWORD")
         and not values["NEXTCLOUD_APP_PASSWORD"].lower().startswith("xxxxx")
@@ -213,13 +240,10 @@ def validate_config(data: dict, current: dict[str, str]) -> dict[str, str]:
 
     if values.get("SCAN_SOURCE", "ADF Duplex") not in SOURCES:
         raise ValueError(Message("errors.source"))
-    if values.get("SCAN_MODE", "Color") not in MODES:
+    if values.get("SCAN_MODE", "Auto") not in MODES:
         raise ValueError(Message("errors.mode"))
-    smooth_background = values.get("SCAN_SMOOTH_BACKGROUND", values.get("SCAN_REMOVE_BACKGROUND", "1"))
-    if smooth_background not in {"0", "1"}:
-        raise ValueError(Message("errors.smoothing"))
-    values["SCAN_SMOOTH_BACKGROUND"] = smooth_background
-    values.pop("SCAN_REMOVE_BACKGROUND", None)
+    if values.get("SCAN_STORAGE_LEVEL", "balanced") not in STORAGE_LEVELS:
+        raise ValueError(Message("errors.storageLevel"))
     if values.get("SCAN_AUTO_PAPER", "1") not in {"0", "1"}:
         raise ValueError(Message("errors.autoSize"))
     values["SCAN_AUTO_PAPER"] = values.get("SCAN_AUTO_PAPER", "1")
@@ -898,6 +922,10 @@ async def main() -> None:
         raise SystemExit("The web password hash in web.env is invalid.")
     if web_setup_required() and WEB_CONFIG.exists():
         raise SystemExit("No web password was found in the existing web.env file.")
+    try:
+        migrate_config_file()
+    except OSError as exc:
+        print(f"Could not migrate config.env: {exc}", file=sys.stderr, flush=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(TLS_CERT, TLS_KEY)
