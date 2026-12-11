@@ -9,16 +9,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import nullcontext
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
 import img2pdf
 import requests
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageStat
 
 from page_image import prepare_page_image
+from page_mode import binarise, choose_page_mode
 from paper_crop import straighten_and_crop
 
 # Text is recognised from a separate OCR image (see ocr_image.py) that Tesseract binarises adaptively.
@@ -134,42 +134,6 @@ def build_pdf(pages, out: Path):
     print(f"Storage level: {level}")
 
 
-def classify_auto_page(page: Path | Image.Image) -> str:
-    with nullcontext(page) if isinstance(page, Image.Image) else Image.open(page) as source:
-        color_sample = source.convert("RGB")
-        color_sample.thumbnail((512, 512))
-        total = color_sample.width * color_sample.height
-        red, green, blue = color_sample.split()
-        lightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-        darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
-        chroma = ImageChops.subtract(lightest, darkest).point(lambda spread: 255 if spread >= 28 else 0)
-        # With a spread of at least 28 the channel sum is at most 737 (mean < 246).
-        # Only the lower brightness bound remains. Clipping the sum at 255 preserves it.
-        channel_sum = color_sample.convert("L", (1, 1, 1, 0))
-        bright = channel_sum.point(lambda value: 255 if value >= 90 else 0)
-        color_pixels = ImageChops.darker(chroma, bright).histogram()[255]
-        if total and color_pixels / total >= 0.001:
-            return "Color"
-
-        gray_sample = source.convert("L")
-        gray_sample.thumbnail((512, 512))
-        histogram = gray_sample.histogram()
-        total = sum(histogram)
-        if not total:
-            return "Gray"
-        dark_ratio = sum(histogram[:32]) / total
-        light_ratio = sum(histogram[240:]) / total
-        midtone_ratio = sum(histogram[32:240]) / total
-        if dark_ratio >= 0.002 and light_ratio >= 0.65 and midtone_ratio <= 0.025:
-            return "Lineart"
-        return "Gray"
-
-
-def binarise_lineart(image: Image.Image, threshold: int) -> Image.Image:
-    """Fixed-threshold black and white page. Placeholder until the adaptive threshold (#19)."""
-    return image.convert("L").point(lambda value: 255 if value >= threshold else 0, mode="1")
-
-
 def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     mode = os.environ.get("SCAN_MODE", "Auto")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -178,13 +142,19 @@ def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     for index, page in enumerate(pages, start=1):
         with Image.open(page) as source:
             sheet = straighten_and_crop(source, resolution)  # Paper crop in every Scan mode
-            profile = classify_auto_page(sheet) if mode == "Auto" else mode
-            prepared = sheet.convert("RGB" if profile == "Color" else "L")
-            if profile == "Lineart":
-                # Fixed Lineart captures grayscale; 150 matches the former scanner threshold.
-                prepared = binarise_lineart(prepared, 180 if mode == "Auto" else 150)
+            if mode == "Auto":
+                # The Page mode is chosen on the prepared Page image, so that paper texture,
+                # shading and Show-through do not count as content.
+                prepared = prepare_page_image(sheet.convert("RGB"), resolution)
+                profile = choose_page_mode(prepared, resolution)
             else:
-                prepared = prepare_page_image(prepared, resolution)
+                profile = mode
+                prepared = prepare_page_image(sheet.convert("RGB" if profile == "Color" else "L"), resolution)
+            if profile == "Lineart":
+                # Fixed Lineart captures grayscale and is binarised here, like Auto black-and-white pages.
+                prepared = binarise(prepared, resolution)
+            elif profile == "Gray":
+                prepared = prepared.convert("L")
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)

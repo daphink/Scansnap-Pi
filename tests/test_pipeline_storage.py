@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import unittest
 
-from pipeline import PipelineTestCase, RawPage, add_mark, as_captured, blank_sheet, body_lines, photo, text_page
+from pipeline import PipelineTestCase, as_captured, body_lines, photo, text_page
 
 # Storage level -> expected libjpeg quality range of color and grayscale Page images.
 JPEG_QUALITY = {"compact": (67, 73), "balanced": (82, 88), "maximum": (92, 98)}
@@ -15,14 +15,6 @@ JPEG_QUALITY = {"compact": (67, 73), "balanced": (82, 88), "maximum": (92, 98)}
 
 def picture_page():
     return photo(text_page(body_lines(8)), (30, 120, 180, 250))
-
-
-def solid_black_page():
-    """Solid black bars on white paper: clearly printed, high-contrast content."""
-    page = RawPage(blank_sheet())
-    for row in range(5):
-        page = add_mark(page, (25, 30 + row * 45, 185 - row * 20, 50 + row * 45))
-    return page
 
 
 class StorageLevelTest(PipelineTestCase):
@@ -62,7 +54,7 @@ class StorageLevelTest(PipelineTestCase):
 
     def test_auto_stores_black_and_white_pages_losslessly_beside_jpeg_pages(self):
         self.requireTools("jbig2")
-        pages = [as_captured(solid_black_page(), "Auto"), as_captured(picture_page(), "Auto")]
+        pages = [as_captured(text_page(body_lines()), "Auto"), as_captured(picture_page(), "Auto")]
         result = self.run_worker(pages, SCAN_MODE="Auto", SCAN_STORAGE_LEVEL="compact")
         self.assertPageCount(result, 2)
         self.assertPageImage(result.pages[0], encoding="jbig2", page_mode="bw", jbig2_lossless=True)
