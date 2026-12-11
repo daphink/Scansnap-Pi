@@ -22,7 +22,7 @@ class QueueTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.config = self.root / "config.env"
-        self.config.write_text("SCAN_MODE=Color\nNEXTCLOUD_APP_PASSWORD='test-secret'\n")
+        self.config.write_text("SCAN_MODE=Color\nSCAN_STORAGE_LEVEL=compact\nNEXTCLOUD_APP_PASSWORD='test-secret'\n")
         self.environment = patch.dict(os.environ, {"SCANSNAP_CONFIG": str(self.config)})
         self.environment.start()
         self.addCleanup(self.environment.stop)
@@ -48,9 +48,10 @@ class QueueTests(unittest.TestCase):
     def test_fifo_and_config_snapshot(self):
         first = self.enqueue("z-first")
         self.enqueue("a-second")
-        self.config.write_text("SCAN_MODE=Gray\n")
+        self.config.write_text("SCAN_MODE=Gray\nSCAN_STORAGE_LEVEL=maximum\n")
         self.assertEqual([job["id"] for job in queue.jobs()], [first.name, "scansnap-pi-scan.a-second"])
-        self.assertEqual(json.loads((first / "environment.json").read_text())["SCAN_MODE"], "Color")
+        saved = json.loads((first / "environment.json").read_text())
+        self.assertEqual((saved["SCAN_MODE"], saved["SCAN_STORAGE_LEVEL"]), ("Color", "compact"))
         self.assertNotIn("test-secret", (first / "job.json").read_text())
         self.assertEqual((first / "environment.json").stat().st_mode & 0o777, 0o660)
 
@@ -173,6 +174,7 @@ class QueueTests(unittest.TestCase):
             queue.process_job(queue.jobs()[0])
             self.assertNotIn("--no-upload", run.call_args.args[0])
             self.assertEqual(run.call_args.kwargs["env"]["NEXTCLOUD_APP_PASSWORD"], "test-secret")
+            self.assertEqual(run.call_args.kwargs["env"]["SCAN_STORAGE_LEVEL"], "compact")
             self.assertNotIn("LLM_URL", run.call_args.kwargs["env"])
 
     def test_timeout_kills_entire_processor_group_and_keeps_pages(self):

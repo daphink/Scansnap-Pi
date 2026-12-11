@@ -7,7 +7,7 @@ ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates dbus dbus-bin ocrmypdf openbsd-inetd openssl pngquant poppler-utils procps \
+        ca-certificates dbus dbus-bin jbig2 ocrmypdf openbsd-inetd openssl pngquant poppler-utils procps \
         python3-img2pdf python3-pil python3-requests python3-venv sane-utils scanbd \
         sudo tesseract-ocr-deu tesseract-ocr-eng tini util-linux \
     && rm -rf /var/lib/apt/lists/*

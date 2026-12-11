@@ -22,14 +22,12 @@ class OcrImageTest(PipelineTestCase):
         self.assertGreaterEqual(result.pages[0].word_recall(words), 0.99)
 
     def test_pdf_holds_only_the_page_image(self):
-        # A colour page with a dark scan edge: the OCR image would be grayscale with a white border.
-        page = add_mark(add_mark(text_page(body_lines(12)), (60, 200, 120, 230), (200, 30, 30)),
-                        (0, 0, 210, 0.5), (20, 20, 20))
+        # The OCR image is grayscale; the colour Page image with its red stamp must be the only image.
+        page = add_mark(text_page(body_lines(12)), (60, 200, 120, 230), (200, 30, 30))
         result = self.run_worker([as_captured(page, "Color")], SCAN_MODE="Color")
         self.assertEqual(len(result.pages[0].images), 1)
         self.assertPageImage(result.pages[0], page_mode="color")
         self.assertMarkPresent(result.pages[0], (60, 200, 120, 230), color=(200, 30, 30))
-        self.assertMarkPresent(result.pages[0], (20, 0, 190, 0.5), darker_than=120, min_fraction=0.3)
 
     def test_text_layer_lies_over_the_text_in_the_page_image(self):
         lines = body_lines(12)

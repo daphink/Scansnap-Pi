@@ -155,14 +155,38 @@ def photo(raw: RawPage, box_mm, color=True) -> RawPage:
     return RawPage(image, raw.dpi)
 
 
-def as_captured(raw: RawPage, scan_mode: str, threshold=150) -> RawPage:
-    """The raw page as the scanner delivers it for a Scan mode: RGB, grayscale or bilevel."""
+def punch_holes(raw: RawPage, centers_mm, diameter_mm=6.0) -> RawPage:
+    """Holes through the sheet (transparent in the returned RGBA page), as from a hole punch.
+    on_scanner_background shows the scanner background through them."""
+    image = raw.image.convert("RGBA")
+    alpha = image.getchannel("A")
+    draw = ImageDraw.Draw(alpha)
+    radius = diameter_mm / 2
+    for x, y in centers_mm:
+        draw.ellipse(mm_box((x - radius, y - radius, x + radius, y + radius), raw.dpi), fill=0)
+    image.putalpha(alpha)
+    return RawPage(image, raw.dpi)
+
+
+def on_scanner_background(raw: RawPage, degrees=0.0, offset_mm=(0.0, 0.0), frame_mm=(220, 310),
+                          background=(45, 45, 45)) -> RawPage:
+    """The sheet as captured with the scanner background around it: rotated counterclockwise by
+    degrees, its center moved by offset_mm from the center of a frame_mm capture area."""
+    sheet = raw.image.convert("RGBA")
+    sheet = sheet.rotate(degrees, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
+    frame = Image.new("RGB", tuple(round(mm * raw.dpi / MM_PER_INCH) for mm in frame_mm), background)
+    left = round((frame.width - sheet.width) / 2 + offset_mm[0] * raw.dpi / MM_PER_INCH)
+    top = round((frame.height - sheet.height) / 2 + offset_mm[1] * raw.dpi / MM_PER_INCH)
+    frame.paste(sheet.convert("RGB"), (left, top), sheet.getchannel("A"))
+    return RawPage(frame, raw.dpi)
+
+
+def as_captured(raw: RawPage, scan_mode: str) -> RawPage:
+    """The raw page as the scanner delivers it for a Scan mode: RGB for Color and Auto,
+    grayscale for Gray and Lineart (the worker binarises Lineart pages)."""
     if scan_mode in {"Color", "Auto"}:
         return RawPage(raw.image.convert("RGB"), raw.dpi)
-    gray = raw.image.convert("L")
-    if scan_mode == "Lineart":
-        return RawPage(gray.point(lambda value: 255 if value >= threshold else 0, mode="1"), raw.dpi)
-    return RawPage(gray, raw.dpi)
+    return RawPage(raw.image.convert("L"), raw.dpi)
 
 
 # Inspecting the PDF ----------------------------------------------------------------------

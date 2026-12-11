@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -16,6 +17,8 @@ from urllib.parse import quote
 import img2pdf
 import requests
 from PIL import Image, ImageChops, ImageStat
+
+from paper_crop import straighten_and_crop
 
 # Text is recognised from a separate OCR image (see ocr_image.py) that Tesseract binarises adaptively.
 OCR_IMAGE_PLUGIN = Path(__file__).with_name("ocr_image.py")
@@ -32,6 +35,9 @@ DOC_TYPES = [
     "Lohnabrechnung", "Gehaltsabrechnung", "Versicherung", "Angebot", "Quittung",
     "Beleg", "Bestätigung", "Mitteilung", "Steuer", "Befund", "Rezept", "Zeugnis",
 ]
+# Storage level -> JPEG quality of color and grayscale Page images. Resolution is the same in
+# every level, and black-and-white pages are always stored as lossless JBIG2.
+STORAGE_LEVELS = {"compact": 70, "balanced": 85, "maximum": 95}
 STOP = re.compile(r"^(seite|page|tel|fax|e-?mail|www|iban|bic|ust|steuer-?nr|datum|\d)", re.I)
 
 
@@ -46,7 +52,13 @@ def is_blank(path: Path) -> bool:
     threshold = float(os.environ.get("BLANK_STDDEV", "6"))
     if threshold <= 0:
         return False
-    img = Image.open(path).convert("L").resize((200, 280))
+    resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
+    with Image.open(path) as source:
+        # Judge only the sheet, not the scanner background around it (on a reduced copy for speed).
+        factor = max(1, resolution // 100)
+        reduced = source.convert("L").reduce(factor)
+        sheet = straighten_and_crop(reduced, resolution // factor)
+        img = (source.convert("L") if sheet is reduced else sheet).resize((200, 280))
     if ImageStat.Stat(img).stddev[0] < threshold:
         return True
     histogram = img.histogram()
@@ -67,24 +79,62 @@ def is_blank(path: Path) -> bool:
     return dark_ink_ratio < 0.0005
 
 
+def storage_level() -> str:
+    level = os.environ.get("SCAN_STORAGE_LEVEL", "balanced")
+    if level not in STORAGE_LEVELS:
+        print(f"Unknown storage level {level!r}. Using balanced.", file=sys.stderr)
+        return "balanced"
+    return level
+
+
+def encode_page_images(pdf_path: Path, quality: int, subsampling: str) -> None:
+    """Store every color and grayscale image as JPEG once, at the given quality.
+
+    OCRmyPDF keeps images lossless (and bilevel images as lossless JBIG2), so this is the
+    only lossy step. Bilevel, indexed and masked images are left unchanged.
+    """
+    import io
+    import pikepdf
+
+    with pikepdf.Pdf.open(pdf_path, allow_overwriting_input=True) as pdf:
+        for page in pdf.pages:
+            for _, image in page.images.items():
+                if image.get("/SMask") is not None or image.get("/Mask") is not None:
+                    continue
+                picture = pikepdf.PdfImage(image)
+                if picture.bits_per_component != 8 or picture.indexed or picture.mode not in {"L", "RGB"}:
+                    continue
+                if picture.filters != ["/FlateDecode"]:
+                    continue
+                buffer = io.BytesIO()
+                picture.as_pil_image().save(buffer, format="JPEG", quality=quality,
+                                            subsampling=subsampling, optimize=True)
+                image.write(buffer.getvalue(), filter=pikepdf.Name.DCTDecode)
+                if "/DecodeParms" in image:
+                    del image["/DecodeParms"]
+        pdf.save(pdf_path)
+
+
 def build_pdf(pages, out: Path):
     raw = out.with_suffix(".raw.pdf")
     raw.write_bytes(img2pdf.convert([str(p) for p in pages]))
-    scan_mode = os.environ.get("SCAN_MODE", "Color")
-    image_compression = "jpeg" if scan_mode in {"Gray", "Color", "Auto"} else "lossless"
+    level = storage_level()
+    # Keep images lossless through OCRmyPDF; Ghostscript would otherwise pick its own JPEG quality.
     subprocess.run(
-        ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--deskew", "--rotate-pages",
+        ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--rotate-pages",
          "--rotate-pages-threshold", "8", "--plugin", str(OCR_IMAGE_PLUGIN),
          "--tesseract-thresholding", OCR_THRESHOLDING,
-         "--optimize", "2", "--output-type", "pdfa-2", "--pdfa-image-compression", image_compression,
-         "--jpeg-quality", "82", str(raw), str(out)],
+         "--optimize", "1", "--output-type", "pdfa-2", "--pdfa-image-compression", "lossless",
+         str(raw), str(out)],
         check=True,
     )
     raw.unlink()
+    encode_page_images(out, STORAGE_LEVELS[level], "4:4:4" if level == "maximum" else "4:2:0")
+    print(f"Storage level: {level}")
 
 
-def classify_auto_page(path: Path) -> str:
-    with Image.open(path) as source:
+def classify_auto_page(page: Path | Image.Image) -> str:
+    with nullcontext(page) if isinstance(page, Image.Image) else Image.open(page) as source:
         color_sample = source.convert("RGB")
         color_sample.thumbnail((512, 512))
         total = color_sample.width * color_sample.height
@@ -112,27 +162,6 @@ def classify_auto_page(path: Path) -> str:
         if dark_ratio >= 0.002 and light_ratio >= 0.65 and midtone_ratio <= 0.025:
             return "Lineart"
         return "Gray"
-
-
-def crop_to_content(image: Image.Image, resolution: int, margin_mm: float = 6) -> Image.Image:
-    gray = image.convert("L")
-    scale = min(1.0, 800 / max(gray.size))
-    sample_size = (max(1, round(gray.width * scale)), max(1, round(gray.height * scale)))
-    sample = gray.resize(sample_size)
-    bounds = sample.point(lambda value: 255 if value < 225 else 0).getbbox()
-    if not bounds:
-        return image
-
-    scale_x = image.width / sample.width
-    scale_y = image.height / sample.height
-    margin = max(1, round(resolution * margin_mm / 25.4))
-    left = max(0, round(bounds[0] * scale_x) - margin)
-    top = max(0, round(bounds[1] * scale_y) - margin)
-    right = min(image.width, round(bounds[2] * scale_x) + margin)
-    bottom = min(image.height, round(bounds[3] * scale_y) + margin)
-    if left == 0 and top == 0 and right == image.width and bottom == image.height:
-        return image
-    return image.crop((left, top, right, bottom))
 
 
 def whiten_paper(image: Image.Image) -> Image.Image:
@@ -166,24 +195,26 @@ def whiten_paper(image: Image.Image) -> Image.Image:
     return image
 
 
+def binarise_lineart(image: Image.Image, threshold: int) -> Image.Image:
+    """Fixed-threshold black and white page. Placeholder until the adaptive threshold (#19)."""
+    return image.convert("L").point(lambda value: 255 if value >= threshold else 0, mode="1")
+
+
 def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
-    mode = os.environ.get("SCAN_MODE", "Color")
-    smooth = os.environ.get("SCAN_SMOOTH_BACKGROUND", os.environ.get("SCAN_REMOVE_BACKGROUND", "1")) == "1"
-    if mode != "Auto" and (mode not in {"Color", "Gray"} or not smooth):
-        return pages
+    mode = os.environ.get("SCAN_MODE", "Auto")
     output_dir.mkdir(parents=True, exist_ok=True)
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
-        profile = classify_auto_page(page) if mode == "Auto" else mode
         with Image.open(page) as source:
-            prepared = source.convert("RGB" if profile == "Color" else "L")
+            sheet = straighten_and_crop(source, resolution)  # Paper crop in every Scan mode
+            profile = classify_auto_page(sheet) if mode == "Auto" else mode
+            prepared = sheet.convert("RGB" if profile == "Color" else "L")
             if profile == "Lineart":
-                prepared = prepared.point(lambda value: 255 if value >= 180 else 0, mode="1")
-            elif smooth:
+                # Fixed Lineart captures grayscale; 150 matches the former scanner threshold.
+                prepared = binarise_lineart(prepared, 180 if mode == "Auto" else 150)
+            else:
                 prepared = whiten_paper(prepared)
-            if mode == "Auto":
-                prepared = crop_to_content(prepared, resolution)
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)
