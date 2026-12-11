@@ -15,8 +15,9 @@ from urllib.parse import quote
 
 import img2pdf
 import requests
-from PIL import Image, ImageStat
+from PIL import Image
 
+from blank_page import is_blank
 from page_image import prepare_page_image
 from page_mode import binarise, choose_page_mode
 from paper_crop import straighten_and_crop
@@ -49,35 +50,19 @@ def env(name, default=None):
     return v
 
 
-def is_blank(path: Path) -> bool:
+def drop_blank_pages(pages: list[Path]) -> list[Path]:
+    """Drop prepared pages where nothing remains; numbers in the log are capture order."""
     threshold = float(os.environ.get("BLANK_STDDEV", "6"))
-    if threshold <= 0:
-        return False
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
-    with Image.open(path) as source:
-        # Judge only the sheet, not the scanner background around it (on a reduced copy for speed).
-        factor = max(1, resolution // 100)
-        reduced = source.convert("L").reduce(factor)
-        sheet = straighten_and_crop(reduced, resolution // factor)
-        img = (source.convert("L") if sheet is reduced else sheet).resize((200, 280))
-    if ImageStat.Stat(img).stddev[0] < threshold:
-        return True
-    histogram = img.histogram()
-    dark_ink_ratio = sum(histogram[:176]) / (img.width * img.height)
-    if dark_ink_ratio < 0.015:
-        try:
-            result = subprocess.run(
-                ["tesseract", str(path), "stdout", "-l", os.environ.get("OCR_LANG", "deu+eng"), "--psm", "6"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            result = None
-        if result is not None and result.returncode == 0 and not result.stdout.strip():
-            return True
-    return dark_ink_ratio < 0.0005
+    kept = []
+    for number, page in enumerate(pages, start=1):
+        with Image.open(page) as image:
+            blank = is_blank(image, resolution, threshold)
+        if blank:
+            print(f"Dropped blank page {number}")
+        else:
+            kept.append(page)
+    return kept
 
 
 def storage_level() -> str:
@@ -247,11 +232,11 @@ def upload(pdf: Path, name: str):
 
 def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     pages = sorted(p for p in Path(scan_dir).iterdir() if p.suffix in (".pnm", ".png", ".jpg", ".tif"))
-    pages = [p for p in pages if not is_blank(p)]
-    if not pages:
-        sys.exit("No pages found.")
     with tempfile.TemporaryDirectory(prefix="scansnap-pi-scan.") as tmp:
-        pages = prepare_pages(pages, Path(tmp) / "pages")
+        # Blank pages are judged after Paper crop, Paper smoothing and Show-through removal.
+        pages = drop_blank_pages(prepare_pages(pages, Path(tmp) / "pages"))
+        if not pages:
+            sys.exit("No pages found.")
         pdf = Path(tmp) / "scan.pdf"
         build_pdf(pages, pdf)
         if no_upload:

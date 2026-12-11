@@ -1,0 +1,87 @@
+"""Blank page detection: drop only pages where nothing remains, and log every drop (#24)."""
+from __future__ import annotations
+
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, blank_sheet, body_lines, on_scanner_background,
+                      punch_holes, run_worker, shaded, show_through, text_page, textured)
+
+WARM_PAPER = (240, 238, 232)
+FRAME = (222, 312)
+
+
+def back_side(*, reverse_lines=0, depth=24) -> RawPage:
+    """The reverse of a duplex sheet as captured: grained, slightly shaded paper on the scanner background,
+    optionally with mirrored, blurred show-through of the front's text."""
+    raw = RawPage(blank_sheet(paper=WARM_PAPER))
+    if reverse_lines:
+        raw = show_through(raw, body_lines(reverse_lines), depth=depth)
+    return textured(shaded(raw, darkest=232), amplitude=4)
+
+
+def on_scanner(raw: RawPage, degrees=0.6) -> RawPage:
+    return on_scanner_background(raw, degrees=degrees, offset_mm=(1.5, -1), frame_mm=FRAME)
+
+
+def front(first=0) -> RawPage:
+    return textured(text_page(body_lines(20, first=first), paper=WARM_PAPER), amplitude=4)
+
+
+def dropped_pages(log: str) -> list[int]:
+    return [int(number) for number in re.findall(r"^Dropped blank page (\d+)\b", log, re.MULTILINE)]
+
+
+class BlankPageTest(PipelineTestCase):
+    def test_empty_back_side_and_back_side_with_only_show_through_are_dropped_and_logged(self):
+        sheets = [front(), back_side(), front(first=40), back_side(reverse_lines=20)]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(on_scanner(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertPageCount(result, 2)
+                self.assertEqual(dropped_pages(result.log), [2, 4], result.log)
+                self.assertTextContains(result.pages[1], body_lines(20, first=40)[0].split())
+
+    def test_back_side_with_one_faint_pencil_note_or_a_small_stamp_is_kept(self):
+        # Pencil as in the Page image tests (200 on warm paper), one 8 mm stroke 0.3 mm wide.
+        pencil = add_mark(back_side(reverse_lines=20), (60, 120, 68, 120.3), (200, 200, 200))
+        stamp = add_mark(back_side(), (150, 40, 160, 46), (200, 40, 40))  # 10 x 6 mm, red
+        short_line = textured(text_page(["Seite 2"], paper=WARM_PAPER), amplitude=4)
+        sheets = [front(), pencil, stamp, short_line]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(on_scanner(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [], result.log)
+                self.assertPageCount(result, 4)
+                self.assertMarkPresent(result.pages[1], (59, 118, 69, 122), darker_than=225, min_fraction=0.01)
+
+    def test_back_side_of_a_punched_sheet_is_dropped(self):
+        holes = ((12, 108.5), (12, 188.5))
+        sheets = [punch_holes(front(), holes), punch_holes(back_side(reverse_lines=20), holes)]
+        result = self.run_worker([as_captured(on_scanner(raw), "Gray") for raw in sheets], SCAN_MODE="Gray")
+        self.assertPageCount(result, 1)
+        self.assertEqual(dropped_pages(result.log), [2], result.log)
+
+    def test_a_batch_of_blank_pages_fails_with_no_pages_found(self):
+        directory = Path(tempfile.mkdtemp(prefix="scansnap-pi-test."))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        sheets = [back_side(), back_side(reverse_lines=20)]
+        with self.assertRaises(AssertionError) as failure:
+            run_worker([as_captured(on_scanner(raw), "Auto") for raw in sheets], directory, SCAN_MODE="Auto")
+        self.assertIn("No pages found.", str(failure.exception))
+        self.assertEqual(dropped_pages(str(failure.exception)), [1, 2])
+
+    def test_blank_page_removal_can_be_switched_off(self):
+        result = self.run_worker([as_captured(on_scanner(raw), "Gray") for raw in (front(), back_side())],
+                                 SCAN_MODE="Gray", BLANK_STDDEV="0")
+        self.assertPageCount(result, 2)
+        self.assertEqual(dropped_pages(result.log), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

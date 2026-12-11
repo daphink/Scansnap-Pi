@@ -84,7 +84,7 @@
   "profile.duplex": "Skanowanie dwustronne",
   "profile.bothSides": "Przód i tył",
   "profile.removeBlank": "Usuń puste strony",
-  "profile.blankDetail": "Na podstawie obrazu i rozpoznanego tekstu",
+  "profile.blankDetail": "Tylko strony, na których po oczyszczeniu nie pozostaje żaden ślad",
   "profile.autoHint": "Kolor, odcienie szarości lub tryb czarno-biały dla każdej strony",
   "profile.colorHint": "Skan kolorowy z czystym tłem papieru",
   "profile.autoDetail": "Wykrywanie dla każdej strony · W razie wątpliwości strona pozostaje w odcieniach szarości",
