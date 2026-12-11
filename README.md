@@ -70,7 +70,7 @@ The scan script stores raw pages and a snapshot of the active settings in `/var/
 
 The queue survives restarts. Interrupted jobs run again, so an interruption immediately after an upload can leave a duplicate in Nextcloud. Failed jobs keep their raw pages, settings snapshot, and `process.log` for inspection. Incomplete and cancelled captures also remain available for inspection. A processing timeout of 30 minutes applies to each job.
 
-Successful jobs discard their raw pages and settings snapshots. At startup and about once an hour, the worker removes status records and processing logs for successful jobs completed at least 30 days ago. The scan log, latest local test PDF, and uploaded PDFs remain available. Settings snapshots can contain credentials and are restricted to the service accounts.
+Successful jobs discard their raw pages and settings snapshots, except for test scans kept for [comparing processing](#compare-processing-on-a-reference-set). At startup and about once an hour, the worker removes status records and processing logs for successful jobs completed at least 30 days ago. The scan log, latest local test PDF, and uploaded PDFs remain available. Settings snapshots can contain credentials and are restricted to the service accounts.
 
 ## Install on a Raspberry Pi
 
@@ -101,7 +101,7 @@ The [release Compose file](deploy/compose.release.yaml) uses these bind mounts. 
 | Host path | Container path | Access | Purpose |
 | --- | --- | --- | --- |
 | `./config` | `/etc/scansnap` | Read/write | Scan and Nextcloud settings (`config.env`), web password hash (`web.env`), and TLS files (`tls/`) |
-| `./data` | `/var/lib/scansnap` | Read/write | Scan queue, logs, latest test PDF, and the shared scan lock |
+| `./data` | `/var/lib/scansnap` | Read/write | Scan queue, logs, latest test PDF, kept raw test scans (`raw/`), and the shared scan lock |
 | `/dev/bus/usb` | `/dev/bus/usb` | Read/write | USB device nodes for the scanner, including after it reconnects |
 | `/etc/localtime` | `/etc/localtime` | Read-only | Host time zone |
 
@@ -154,6 +154,28 @@ sudo bash tests/docker-smoke.sh "$(sudo docker inspect -f '{{.Image}}' scansnap-
 For local tests, create a Python virtual environment, install `requirements.txt`, and run `python3 -m unittest discover -s tests -v`. The suite covers queue behavior, color classification, paper whitening, translation, and HTTPS. The HTTPS tests use OpenSSL, a loopback port, and temporary credentials.
 
 The pipeline tests (`tests/test_pipeline*.py`) generate synthetic raw pages, run the page processing worker on them without uploading, and check the resulting PDF: page count and size, image encoding and page mode, text layer, bytes per page, and measurements on the rendered page. A baseline test prints the current output for text, grayscale, color and mixed pages in each scan mode. These tests need Tesseract, OCRmyPDF, Poppler and pikepdf, so they skip locally when those are missing. The image smoke test runs them with the image's tools and fails instead of skipping.
+
+### Compare processing on a reference set
+
+Processing changes are judged on identical raw input instead of feeding paper again. The **Keep raw test scans** profile setting (`SCAN_KEEP_RAW=1`, off by default) copies the unprocessed pages of each *test* scan, with their capture settings in `settings.json`, to `/var/lib/scansnap/raw/YYYYMMDD-HHMMSS-XXXXXX/` (`data/raw/` on the host). The copy is outside the queue and its cleanup, and normal scans are never kept. Kept scans contain personal data: they stay on the Pi, never enter Git, and are deleted by hand.
+
+[tests/compare.py](tests/compare.py) runs one or more page processing worker variants over a set of raw pages through the worker's no-upload path, one page per run, and reports per page the PDF bytes, Page mode and image encoding, OCR word accuracy against corrected ground-truth text, and processing time. For each page it writes a side-by-side view of the raw page and each variant's result at the same scale. Run `python3 tests/compare.py --help` for the options. `tests/test_pipeline_compare.py` exercises it on synthetic pages in the image smoke test.
+
+To build the private reference set once (3–5 sheets, ideally a letter or invoice, a page with colour or a stamp, and a thin double-sided sheet; add typical documents later):
+
+1. Enable **Keep raw test scans**, confirm paper is in the feeder, and start a **test scan** for each sheet in the web interface. Disable the setting afterwards.
+2. On the Pi, rename the kept directories under `data/raw/` (for example `letter`, `stamp`, `thin-duplex`). For each page whose text should be measured, write the corrected text into `pNNNN.txt` next to `pNNNN.pnm`.
+3. Copy the script into the container and compare, for example the installed worker with a modified `scansnap/process.py` copied to `/tmp/compare/` the same way:
+
+```sh
+tar -C tests -cf - pipeline.py compare.py | sudo docker exec -i scansnap-pi-scansnap-1 \
+  sh -c 'mkdir -p /tmp/compare && tar -C /tmp/compare -xf - && chmod -R a+rX /tmp/compare'
+sudo docker exec -w /tmp scansnap-pi-scansnap-1 runuser -u scansnap -- /opt/scansnap/venv/bin/python \
+  /tmp/compare/compare.py /var/lib/scansnap/raw --output /var/lib/scansnap/comparison \
+  --variant before /opt/scansnap/process.py --variant after /tmp/compare/process.py SCAN_MODE=Auto
+```
+
+The report is in `data/comparison/report.md` and `report.json`, the views in `data/comparison/views/`. Times measured on the Pi are the ones that count.
 
 The button pattern in [scanbd.conf](deploy/scanbd.conf) is `^scan.*`. Use `scanimage -A` in the container to inspect the backend’s available options.
 
