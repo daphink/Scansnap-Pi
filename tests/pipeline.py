@@ -120,6 +120,29 @@ def textured(raw: RawPage, amplitude=12) -> RawPage:
     return RawPage(ImageChops.subtract(raw.image, noise, 1.0, 128), raw.dpi)
 
 
+def shaded(raw: RawPage, depth=30) -> RawPage:
+    """Uneven illumination: the page darkens smoothly by up to depth levels towards the bottom right."""
+    width, height = raw.image.size
+    ramp = Image.linear_gradient("L").resize((width, height))
+    across = Image.linear_gradient("L").rotate(90).resize((width, height))
+    shade = ImageChops.add(ramp, across, scale=2).point(lambda value: round(value * depth / 255))
+    if raw.image.mode == "RGB":
+        shade = Image.merge("RGB", (shade, shade, shade))
+    return RawPage(ImageChops.subtract(raw.image, shade), raw.dpi)
+
+
+def show_through(raw: RawPage, reverse_lines, depth=24, blur_mm=0.3, text_mm=4.5) -> RawPage:
+    """Mirrored, blurred text from the reverse side, darkening the page by up to depth levels."""
+    reverse = text_page(reverse_lines, size_mm=tuple(round(v * MM_PER_INCH / raw.dpi, 3) for v in raw.image.size),
+                        dpi=raw.dpi, text_mm=text_mm, mode="L").image
+    reverse = ImageChops.invert(reverse).transpose(Image.Transpose.FLIP_LEFT_RIGHT).resize(raw.image.size)
+    reverse = reverse.filter(ImageFilter.GaussianBlur(blur_mm * raw.dpi / MM_PER_INCH))
+    reverse = reverse.point(lambda value: round(value * depth / 255))
+    if raw.image.mode == "RGB":
+        reverse = Image.merge("RGB", (reverse, reverse, reverse))
+    return RawPage(ImageChops.subtract(raw.image, reverse), raw.dpi)
+
+
 def photo(raw: RawPage, box_mm, color=True) -> RawPage:
     """A smooth photo-like patch with gradients (colour or neutral) that must not be posterised."""
     image = raw.image.copy()

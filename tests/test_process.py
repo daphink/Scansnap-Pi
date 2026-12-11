@@ -39,67 +39,42 @@ class ColorClassificationTest(unittest.TestCase):
                     self.assertEqual(classify_auto_page(path), expected)
 
 
-class PaperWhiteningTest(unittest.TestCase):
-    def test_grayscale_texture_and_ink_with_smoothing_on_and_off(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "page.pnm"
-            gray = Image.new("L", (40, 40))
-            for y in range(gray.height):
-                gray.paste(222 + y % 17, (0, y, gray.width, y + 1))
-            for x, tone in enumerate([30, 120, 195]):
-                gray.paste(tone, (x * 4, 8, x * 4 + 2, 30))
-            for mode in ("Gray", "Auto"):
-                gray.convert("RGB" if mode == "Auto" else "L").save(path)
-                for smooth in ("0", "1"):
-                    with self.subTest(mode=mode, smooth=smooth), patch.dict("os.environ", {
-                        "SCAN_MODE": mode, "SCAN_SMOOTH_BACKGROUND": smooth, "SCAN_RESOLUTION": "300",
-                    }):
-                        output, = prepare_pages([path], root / "prepared")
-                        with Image.open(output) as result:
-                            self.assertEqual(result.mode, "L")
-                            expected = gray.point(lambda v: 255 if v >= 222 else v) if smooth == "1" else gray
-                            self.assertEqual(result.tobytes(), expected.tobytes())
+class PaperSmoothingTest(unittest.TestCase):
+    """Paper smoothing is always applied to color and grayscale Page images (#18)."""
 
-    def test_texture_and_ink_in_color_profiles(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "page.pnm"
-            image = Image.new("RGB", (160, 180))
-            for y in range(image.height):
-                level = 222 + y % 17
-                image.paste((level + 5, level + 2, level), (0, y, image.width, y + 1))
-            inks = [(30, 30, 30), (175, 175, 175), (250, 250, 200), (195, 225, 250)]
-            for x, ink in enumerate(inks):
-                image.paste(ink, (72 + 4 * x, 80, 76 + 4 * x, 100))
-            image.save(path)
-            for mode in ("Color", "Auto"):
-                with self.subTest(mode=mode), patch.dict("os.environ", {
-                    "SCAN_MODE": mode, "SCAN_RESOLUTION": "200", "SCAN_SMOOTH_BACKGROUND": "1",
-                }):
-                    output, = prepare_pages([path], root / "prepared")
-                    with Image.open(output) as result:
-                        self.assertEqual(result.mode, "RGB")
-                        self.assertEqual(set(result.getdata()), {(255, 255, 255), *inks})
-                        self.assertAlmostEqual(result.info["dpi"][0], 200, places=1)
-                        if mode == "Color":
-                            self.assertEqual(result.size, image.size)
-                        else:
-                            self.assertLess(result.width, image.width)
+    @staticmethod
+    def grained_page() -> Image.Image:
+        page = Image.new("RGB", (400, 400))
+        for y in range(page.height):
+            level = 222 + y % 17
+            page.paste((level + 5, level + 2, level), (0, y, page.width, y + 1))
+        page.paste((20, 20, 20), (150, 180, 250, 186))
+        page.paste((200, 30, 40), (150, 220, 190, 250))
+        return page
 
-    def test_disabled_smoothing_preserves_pixels_in_both_profiles(self):
+    def test_paper_becomes_white_and_ink_stays_in_every_profile_even_with_old_toggles(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "page.pnm"
-            page = Image.new("RGB", (40, 40), (227, 226, 222))
-            page.paste("red", (10, 10, 20, 20))
-            page.save(path)
-            for mode in ("Color", "Auto"):
-                for settings in ({"SCAN_REMOVE_BACKGROUND": "0"},
-                                 {"SCAN_REMOVE_BACKGROUND": "1", "SCAN_SMOOTH_BACKGROUND": "0"}):
+            page = self.grained_page()
+            for mode in ("Gray", "Color", "Auto"):
+                (page.convert("L") if mode == "Gray" else page).save(path)
+                for settings in ({}, {"SCAN_SMOOTH_BACKGROUND": "0"}, {"SCAN_REMOVE_BACKGROUND": "0"}):
                     with self.subTest(mode=mode, settings=settings), patch.dict(
-                        "os.environ", {"SCAN_MODE": mode, **settings}, clear=True
+                        "os.environ", {"SCAN_MODE": mode, "SCAN_RESOLUTION": "200", **settings}, clear=True
                     ):
                         output, = prepare_pages([path], root / "prepared")
                         with Image.open(output) as result:
-                            self.assertEqual(result.tobytes(), page.tobytes())
+                            self.assertEqual(result.mode, "L" if mode == "Gray" else "RGB")
+                            self.assertAlmostEqual(result.info["dpi"][0], 200, places=1)
+                            gray = result.convert("L")
+                            if mode == "Auto":
+                                self.assertLess(result.width, page.width)
+                            else:
+                                self.assertEqual(result.size, page.size)
+                                self.assertEqual(gray.crop((0, 0, 400, 100)).getextrema(), (255, 255))
+                                self.assertLess(gray.getpixel((200, 183)), 40)
+                                if mode == "Color":
+                                    red, green, blue = result.getpixel((170, 235))
+                                    self.assertGreater(red, 180)
+                                    self.assertLess(max(green, blue), 80)
