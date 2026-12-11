@@ -5,7 +5,10 @@ tests/docker-smoke.sh and skip locally without the OCR tools.
 """
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -124,6 +127,25 @@ class AdaptiveThresholdTest(PipelineTestCase):
         self.assertMarkPresent(bw, (120, 200, 135, 201), min_fraction=0.9)
         # Grain on paper does not turn into specks.
         self.assertMarkAbsent(bw, (25, 230, 185, 280))
+
+    def test_already_queued_bilevel_pages_are_kept_as_they_are(self):
+        # Raw pages captured as bilevel by earlier versions: neither smoothed nor binarised again, in any
+        # Scan mode. A one-pixel halftone patch would not survive either step.
+        page = text_page(body_lines(12)).image.convert("L").point(lambda value: 255 if value >= 128 else 0)
+        dots = Image.new("L", (300, 300), 255)
+        dots.putdata([0 if (x + y) % 2 else 255 for y in range(300) for x in range(300)])
+        page.paste(dots, (600, 2000))
+        page = page.convert("1", dither=Image.Dither.NONE)
+        for scan_mode in ("Lineart", "Gray", "Auto"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([RawPage(page, 300)], SCAN_MODE=scan_mode)
+                stored = result.pages[0]
+                self.assertPageImage(stored, encoding="jbig2", page_mode="bw", jbig2_lossless=True)
+                self.assertPageSizeMm(stored, (210, 297))
+                with tempfile.TemporaryDirectory(prefix="scansnap-pi-test.") as directory:
+                    subprocess.run(["pdfimages", "-png", str(stored.pdf), f"{directory}/image"], check=True)
+                    with Image.open(next(Path(directory).glob("image-*.png"))) as image:
+                        self.assertEqual(image.convert("1").tobytes(), page.tobytes())
 
 
 if __name__ == "__main__":

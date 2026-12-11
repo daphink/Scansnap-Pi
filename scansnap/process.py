@@ -126,25 +126,29 @@ def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
         with Image.open(page) as source:
-            sheet = straighten_and_crop(source, resolution)  # Paper crop in every Scan mode
-            if mode == "Auto":
+            if source.mode == "1":
+                # Bilevel pages queued by earlier versions are kept as they are.
+                page_mode, prepared = "Lineart", source.copy()
+            elif mode == "Auto":
+                sheet = straighten_and_crop(source, resolution)  # Paper crop in every Scan mode
                 # The Page mode is chosen on the prepared Page image, so that paper texture,
                 # shading and Show-through do not count as content.
                 prepared = prepare_page_image(sheet.convert("RGB"), resolution)
-                profile = choose_page_mode(prepared, resolution)
+                page_mode = choose_page_mode(prepared, resolution)
             else:
-                profile = mode
-                prepared = prepare_page_image(sheet.convert("RGB" if profile == "Color" else "L"), resolution)
-            if profile == "Lineart":
+                sheet = straighten_and_crop(source, resolution)
+                page_mode = mode
+                prepared = prepare_page_image(sheet.convert("RGB" if page_mode == "Color" else "L"), resolution)
+            if source.mode != "1" and page_mode == "Lineart":
                 # Fixed Lineart captures grayscale and is binarised here, like Auto black-and-white pages.
                 prepared = binarise(prepared, resolution)
-            elif profile == "Gray":
+            elif page_mode == "Gray":
                 prepared = prepared.convert("L")
             output = output_dir / f"page-{index:04d}.png"
             prepared.save(output, format="PNG", dpi=(resolution, resolution))
             prepared_pages.append(output)
         if mode == "Auto":
-            print(f"Automatic profile: page {index} -> {profile}")
+            print(f"Automatic profile: page {index} -> {page_mode}")
     return prepared_pages
 
 
