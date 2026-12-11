@@ -115,7 +115,8 @@ def build_pdf(pages, out: Path):
         check=True,
     )
     raw.unlink()
-    encode_page_images(out, STORAGE_LEVELS[level], "4:4:4" if level == "maximum" else "4:2:0")
+    # Full colour resolution keeps thin coloured strokes sharp; only compact halves it.
+    encode_page_images(out, STORAGE_LEVELS[level], "4:2:0" if level == "compact" else "4:4:4")
     print(f"Storage level: {level}")
 
 

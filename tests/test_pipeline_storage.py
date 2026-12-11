@@ -5,7 +5,12 @@ tests/docker-smoke.sh and skip locally without the OCR tools.
 """
 from __future__ import annotations
 
+import io
+import sys
 import unittest
+
+import pikepdf
+from PIL import Image
 
 from pipeline import PipelineTestCase, as_captured, body_lines, photo, text_page
 
@@ -15,6 +20,17 @@ JPEG_QUALITY = {"compact": (67, 73), "balanced": (82, 88), "maximum": (92, 98)}
 
 def picture_page():
     return photo(text_page(body_lines(8)), (30, 120, 180, 250))
+
+
+def jpeg_sampling(pdf) -> list[tuple[int, int]]:
+    """Horizontal and vertical sampling factors per component of the PDF's JPEG Page image."""
+    with pikepdf.open(pdf) as document:
+        for page in document.pages:
+            for _, image in page.images.items():
+                if "/DCTDecode" in str(image.get("/Filter")):
+                    with Image.open(io.BytesIO(image.read_raw_bytes())) as jpeg:
+                        return [(h, v) for _, h, v, _ in jpeg.layer]
+    raise AssertionError(f"No JPEG image in {pdf}")
 
 
 class StorageLevelTest(PipelineTestCase):
@@ -32,6 +48,16 @@ class StorageLevelTest(PipelineTestCase):
                     sizes[level] = [(page.page_image.width, page.page_image.height) for page in result.pages]
             self.assertEqual(sizes["compact"], sizes["balanced"], mode)
             self.assertEqual(sizes["maximum"], sizes["balanced"], mode)
+
+    def test_only_compact_subsamples_chroma(self):
+        # Full colour resolution keeps thin coloured strokes (stamps, pen) sharp in balanced and maximum.
+        expected = {"compact": (2, 2), "balanced": (1, 1), "maximum": (1, 1)}
+        for level, luma_sampling in expected.items():
+            with self.subTest(level=level):
+                result = self.run_worker([as_captured(picture_page(), "Color")], SCAN_MODE="Color",
+                                         SCAN_STORAGE_LEVEL=level)
+                self.assertEqual(jpeg_sampling(result.pdf), [luma_sampling, (1, 1), (1, 1)])
+                print(f"{level}: {result.bytes_per_page / 1000:.0f} kB per page", file=sys.stderr)
 
     def test_jobs_without_a_storage_level_use_balanced(self):
         result = self.run_worker([as_captured(picture_page(), "Color")], SCAN_MODE="Color")
