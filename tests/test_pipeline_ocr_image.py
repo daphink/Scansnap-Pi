@@ -8,8 +8,10 @@ import re
 import subprocess
 import unittest
 
-from pipeline import (PipelineTestCase, add_mark, as_captured, body_lines, shaded, skewed, text_line_boxes_mm,
-                      text_page)
+from PIL import ImageDraw
+
+from pipeline import (MM_PER_INCH, PipelineTestCase, add_mark, as_captured, body_lines, font, shaded, skewed,
+                      text_line_boxes_mm, text_page)
 
 
 class OcrImageTest(PipelineTestCase):
@@ -43,6 +45,26 @@ class OcrImageTest(PipelineTestCase):
                     self.assertTrue(line_box[0] <= centre[0] <= line_box[2] and line_box[1] <= centre[1] <= line_box[3],
                                     f"Word {number} at {boxes[number]} mm is outside its line {line_box} mm")
                     self.assertAlmostEqual(right, line_box[2], delta=2.0)
+
+    def test_text_within_ten_pixels_of_the_edge_is_recognised_where_it_is(self):
+        # Words 3 px from the left edge and 4 px from the top edge (300 dpi); a frame painted over
+        # the OCR image's outer 10 px erased them.
+        raw = text_page(body_lines(8))
+        draw = ImageDraw.Draw(raw.image)
+        size = font(round(4.5 * 300 / MM_PER_INCH))
+        placed = {"RECEIPT": (3, 4), "SIGNATURE": (3, 1500), "MEMBER": (1200, 4)}
+        expected = {}
+        for word, origin in placed.items():
+            left, top, right, bottom = draw.textbbox(origin, word, font=size)
+            draw.text(origin, word, font=size, fill=(0, 0, 0))
+            expected[word] = tuple(value * MM_PER_INCH / 300 for value in (max(0, left), max(0, top), right, bottom))
+        result = self.run_worker([as_captured(raw, "Gray")], SCAN_MODE="Gray")
+        boxes = {word: box for word, box in result.pages[0].word_boxes() if word in placed}
+        for word, box in expected.items():
+            with self.subTest(word=word):
+                self.assertIn(word, boxes)
+                for found, drawn in zip(boxes[word][:3], box[:3]):  # The bottom includes the font's descent.
+                    self.assertAlmostEqual(found, drawn, delta=0.5, msg=f"{word}: {boxes[word]} vs {box} mm")
 
     def test_tesseract_uses_the_best_deu_and_eng_models(self):
         self.requireTools("combine_tessdata")

@@ -109,7 +109,7 @@ def build_pdf(pages, out: Path):
     subprocess.run(
         ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--rotate-pages",
          "--rotate-pages-threshold", "8", "--plugin", str(OCR_IMAGE_PLUGIN),
-         "--tesseract-thresholding", OCR_THRESHOLDING,
+         "--tesseract-thresholding", OCR_THRESHOLDING, "--pdf-renderer", "hocr",
          "--optimize", "1", "--output-type", "pdfa-2", "--pdfa-image-compression", "lossless",
          str(raw), str(out)],
         check=True,
