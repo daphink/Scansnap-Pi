@@ -11,6 +11,10 @@ from statistics import median
 
 from PIL import Image, ImageChops, ImageFilter, ImageMath
 
+from blank_page import components
+
+MM_PER_INCH = 25.4
+
 CELL_MM = 1.35          # Background is estimated from the brightest pixel per cell of about this size.
 SMOOTH_RADIUS_MM = 4    # Paper shading is smoothed over about this distance;
 FILL_RADIUS_MM = 15     # under ink and pictures it is filled in from paper this far away.
@@ -19,10 +23,11 @@ WHITE_PAPER = 200       # Light paper (every channel at least this)
 WHITE_SPREAD = 16       # with a channel spread up to this becomes white; other paper keeps its tone.
 SNAP_FULL = 22          # Pixels this close to the paper tone become paper,
 SNAP_NONE = 36          # pixels this far away are kept; in between they fade.
-GRAIN_FULL = 12         # Near sharp marks only grain this close to the paper tone becomes paper.
-GRAIN_NONE = 20
-SHARP_EDGE = 16         # Edge strength (Laplacian of the lightly blurred deviation) of a sharp mark,
-SHARP_REACH_MM = 0.3    # which protects faint content up to this distance.
+GRAIN_FULL = 8          # Near sharp marks only grain this close to the paper tone becomes paper.
+GRAIN_NONE = 14
+SHARP_SLOPE = 4         # Edges of sharp marks rise by at least this many levels per pixel (at 300 dpi)
+SHARP_RATIO = 2.4       # and this many times as steeply as after blurring three times as much.
+SHARP_REACH_MM = 0.3    # Sharp marks protect faint content up to this distance.
 INK_CONTRAST = 90       # Ink is at least this much darker than paper;
 INK_CORE = 0.2          # the darkest fifth of it becomes black,
 MAX_BLACK = 110         # but no tone lighter than this (pencil-only pages stay pencil gray).
@@ -32,6 +37,11 @@ SHARPEN_PERCENT = 60
 PICTURE_DEPTH = 40      # Cells whose brightest pixel is this far below the paper hold no paper;
 PICTURE_TINT = 5        # pictures of such cells grow into neighbours this far below the paper
 PICTURE_GROWTH_MM = 40  # by up to this distance.
+FILL_DEPTH = 8          # Areas of cells this far below the paper are a faint fill (highlighter, pale shading)
+FILL_STEP = 6           # when at least half their outline steps up this much to the next cell
+FILL_MIN_MM2 = 8        # and they cover at least this many mm² (Show-through of bold print covers less).
+FILL_FULL = 4           # Inside fills only pixels whose 3x3 neighbourhood is this close to the paper
+FILL_NONE = 8           # tone become paper (fading out up to this), so a fill keeps its tone and grain.
 MARGIN_MM = 1.5         # Overlap between strips for filters.
 STRIP_ROWS = 128        # Full-resolution work is done in strips to limit memory on the Pi.
 
@@ -47,7 +57,7 @@ def _brightest_cells(luma: Image.Image, resolution: int) -> tuple[Image.Image, i
     box = max(1, round(resolution / 150))
     brightest = luma.reduce(box)  # Averaging first keeps single grain pixels from dominating.
     cell = box
-    while cell * 25.4 / resolution < CELL_MM:
+    while cell * MM_PER_INCH / resolution < CELL_MM:
         brightest = _max_pool(brightest)
         cell *= 2
     return brightest, cell
@@ -123,6 +133,36 @@ def _picture_cells(brightest: Image.Image, paper: int, cell_mm: float) -> Image.
     return _fill_holes(mask.filter(ImageFilter.MaxFilter(3)))
 
 
+def _faint_fills(brightest: Image.Image, paper: int, cell_mm: float, pictures: Image.Image) -> Image.Image:
+    """Mask of cells covered by faint fills: highlighter (in grayscale only a little darker than the
+    paper) or pale shading. Like shading they darken whole cells, but they end abruptly, while
+    shading changes gradually. Show-through of text leaves paper in most cells."""
+    values = list(brightest.getdata())
+    excluded = list(pictures.getdata())
+    background = _fill_background(brightest, paper, cell_mm, (FILL_RADIUS_MM,), pictures)
+    candidates = Image.new("L", brightest.size)
+    candidates.putdata([255 if value <= level - FILL_DEPTH and not out else 0
+                        for value, level, out in zip(values, background, excluded)])
+    width, height = brightest.size
+    fills = [0] * len(values)
+    for members in components(candidates):
+        inside = set(members)
+        outline = steps = 0
+        for index in members:
+            x, y = index % width, index // width
+            for neighbour, valid in ((index - 1, x > 0), (index + 1, x < width - 1),
+                                     (index - width, y > 0), (index + width, y < height - 1)):
+                if valid and neighbour not in inside and not excluded[neighbour]:
+                    outline += 1
+                    steps += values[neighbour] - values[index] >= FILL_STEP
+        if outline and steps * 2 >= outline and len(members) * cell_mm * cell_mm >= FILL_MIN_MM2:
+            for index in members:
+                fills[index] = 255
+    mask = Image.new("L", brightest.size)
+    mask.putdata(fills)
+    return mask
+
+
 def _paper_color(image: Image.Image, cell: int, brightest: Image.Image, paper: int) -> tuple[int, ...]:
     """Median colour of cells that are entirely paper."""
     sample = image.reduce(cell)
@@ -156,10 +196,14 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
     bias = paper_level / paper_luma if paper_luma else 1.0
 
     black = _ink_level(luma, paper_luma) * 255 / max(1, paper_luma)
-    cell_mm = cell * 25.4 / resolution
+    cell_mm = cell * MM_PER_INCH / resolution
     pictures = _picture_cells(brightest, paper_luma, cell_mm)
-    background = _fill_background(brightest, paper_luma, cell_mm, excluded=pictures)
+    # Faint fills are content: the paper's shading is estimated around them, not on them.
+    fills = _faint_fills(brightest, paper_luma, cell_mm, pictures)
+    background = _fill_background(brightest, paper_luma, cell_mm, excluded=ImageChops.lighter(pictures, fills))
     pictures = pictures.filter(ImageFilter.GaussianBlur(1))
+    # Cells at the edge of a fill are only partly covered (their brightest pixel is paper).
+    fills = fills.filter(ImageFilter.MaxFilter(3))
     gain_maps = []
     for channel, tone in enumerate(target):
         # Shading is assumed neutral: each channel's paper tone follows the luminance background.
@@ -170,7 +214,7 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
 
     result = Image.new(image.mode, image.size)
     width, height = image.size
-    margin = max(4, round(MARGIN_MM * resolution / 25.4))
+    margin = max(4, round(MARGIN_MM * resolution / MM_PER_INCH))
     for top in range(0, height, STRIP_ROWS):
         bottom = min(height, top + STRIP_ROWS)
         # Filters need neighbouring rows: work on an overlapping strip, keep its middle.
@@ -183,13 +227,14 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
             flat.append(ImageMath.lambda_eval(lambda args: args["v"] * args["g"], v=band, g=scaled)
                         .convert("L"))
         flattened = flat[0] if len(flat) == 1 else Image.merge("RGB", flat)
+
+        def part(mask: Image.Image) -> Image.Image:
+            return mask.resize((width, lower - upper), Image.Resampling.BILINEAR,
+                               box=(0, upper * mask.height / height, mask.width, lower * mask.height / height))
         prepared = _snap_to_paper(flattened, _sharpen(_normalise(flattened, black, target), resolution),
-                                  target, resolution)
+                                  target, resolution, part(fills))
         # Pictures keep their tones: only the even illumination applies to them.
-        picture = pictures.resize((width, lower - upper), Image.Resampling.BILINEAR,
-                                  box=(0, upper * pictures.height / height, pictures.width,
-                                       lower * pictures.height / height))
-        prepared = Image.composite(flattened, prepared, picture)
+        prepared = Image.composite(flattened, prepared, part(pictures))
         result.paste(prepared.crop((0, top - upper, width, bottom - upper)), (0, top))
     return result
 
@@ -211,14 +256,31 @@ def _fade(full: int, none: int) -> list[int]:
 
 def _sharp_detail(deviation: Image.Image, resolution: int) -> Image.Image:
     """Mask of sharp marks and their surroundings. Show-through is blurred by the paper; pen and
-    pencil strokes, rules and print have crisp edges even when they are faint."""
+    pencil strokes, rules and print have crisp edges even when they are faint.
+
+    A crisp edge is much steeper when the image is blurred a little than when it is blurred
+    three times as much; a blurred edge is about as steep in both. This holds however faint the
+    mark is, so a faint pencil stroke counts while deeper, blurred Show-through does not."""
     scale = resolution / 300
-    edges = deviation.filter(ImageFilter.GaussianBlur(scale)).filter(ImageFilter.FIND_EDGES)
-    edges = edges.point(lambda value: 255 if value >= SHARP_EDGE else 0)
+    fine, coarse = (_slope(deviation.filter(ImageFilter.GaussianBlur(radius * scale))) for radius in (1, 3))
+    fine = fine.filter(ImageFilter.BoxBlur(max(1, round(scale))))  # Steadier against grain.
+    needed = ImageChops.lighter(coarse.point(lambda value: min(255, round(SHARP_RATIO * value))),
+                                Image.new("L", deviation.size, min(255, round(8 * SHARP_SLOPE / scale))))
+    edges = ImageChops.subtract(needed, fine).point(lambda value: 0 if value else 255)
     # Keep edges that continue over neighbouring pixels; single grain pixels do not.
     edges = edges.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if value >= 80 else 0)
-    reach = max(1, round(SHARP_REACH_MM * resolution / 25.4))
+    reach = max(1, round(SHARP_REACH_MM * resolution / MM_PER_INCH))
     return edges.filter(ImageFilter.BoxBlur(reach)).point(lambda value: 255 if value else 0)
+
+
+def _slope(image: Image.Image) -> Image.Image:
+    """Steepest Sobel gradient: eight times the slope in levels per pixel (up to 255)."""
+    slope = None
+    for kernel in ((-1, 0, 1, -2, 0, 2, -1, 0, 1), (-1, -2, -1, 0, 0, 0, 1, 2, 1)):
+        for sign in (1, -1):
+            gradient = image.filter(ImageFilter.Kernel((3, 3), [sign * value for value in kernel], scale=1))
+            slope = gradient if slope is None else ImageChops.lighter(slope, gradient)
+    return slope
 
 
 def _ink_level(luma: Image.Image, paper: int) -> float:
@@ -261,13 +323,15 @@ def _sharpen(image: Image.Image, resolution: int) -> Image.Image:
 
 
 def _snap_to_paper(image: Image.Image, finished: Image.Image, target: tuple[int, ...],
-                   resolution: int) -> Image.Image:
+                   resolution: int, fills: Image.Image) -> Image.Image:
     """Turn paper-like pixels of image into exactly the paper tone and keep finished elsewhere.
     Faint, blurred content (grain, shading residue, Show-through) becomes paper; near sharp marks
-    only grain does, so faint marks stay."""
+    and in faint fills only grain does, so faint marks stay."""
     deviation = _deviation(image, target)
     faint = deviation.point(_fade(SNAP_FULL, SNAP_NONE))
     grain = deviation.point(_fade(GRAIN_FULL, GRAIN_NONE))
     mask = Image.composite(grain, faint, _sharp_detail(deviation, resolution))
+    filled = deviation.filter(ImageFilter.BoxBlur(1)).point(_fade(FILL_FULL, FILL_NONE))
+    mask = Image.composite(filled, mask, fills)
     paper = Image.new(image.mode, image.size, target if image.mode == "RGB" else target[0])
     return Image.composite(paper, finished, mask)

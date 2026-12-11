@@ -14,10 +14,12 @@ WARM_PAPER = (240, 238, 232)
 FRAME = (222, 312)
 
 
-def back_side(*, reverse_lines=0, depth=24) -> RawPage:
+def back_side(*, reverse_lines=0, depth=24, marks=()) -> RawPage:
     """The reverse of a duplex sheet as captured: grained, slightly shaded paper on the scanner background,
-    optionally with mirrored, blurred show-through of the front's text."""
+    optionally with marks (box in mm, color) on it and mirrored, blurred show-through of the front's text."""
     raw = RawPage(blank_sheet(paper=WARM_PAPER))
+    for box_mm, color in marks:
+        raw = add_mark(raw, box_mm, color)
     if reverse_lines:
         raw = show_through(raw, body_lines(reverse_lines), depth=depth)
     return textured(shaded(raw, darkest=232), amplitude=4)
@@ -29,6 +31,12 @@ def on_scanner(raw: RawPage, degrees=0.6) -> RawPage:
 
 def front(first=0) -> RawPage:
     return textured(text_page(body_lines(20, first=first), paper=WARM_PAPER), amplitude=4)
+
+
+def faint_fraction(page, box_mm, below_paper=8) -> float:
+    """Share of pixels in the box at least below_paper levels darker than white paper, rendered at 300 dpi."""
+    luma = page.region(box_mm, dpi=300).convert("L")
+    return sum(luma.histogram()[:256 - below_paper]) / (luma.width * luma.height)
 
 
 def dropped_pages(log: str) -> list[int]:
@@ -59,6 +67,34 @@ class BlankPageTest(PipelineTestCase):
                 self.assertEqual(dropped_pages(result.log), [], result.log)
                 self.assertPageCount(result, 4)
                 self.assertMarkPresent(result.pages[1], (59, 118, 69, 122), darker_than=225, min_fraction=0.01)
+
+    def test_back_side_with_only_a_very_faint_pencil_note_is_kept(self):
+        # Crisp pencil strokes only 20 and 25 levels below the warm paper, on backs with blurred show-through
+        # as deep as the strokes: the strokes are content, the show-through is not.
+        stroke = (60, 120, 68, 120.3)
+        sheets = [front()] + [back_side(reverse_lines=20, marks=[(stroke, (tone,) * 3)])
+                              for tone in (WARM_PAPER[0] - 20, WARM_PAPER[0] - 25)]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(on_scanner(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [], result.log)
+                self.assertPageCount(result, 3)
+                for page in result.pages[1:]:
+                    # At 300 dpi the 0.3 mm stroke covers about 6 % of the box; paper around it is plain.
+                    self.assertGreater(faint_fraction(page, (59, 118, 69, 122)), 0.03)
+                    self.assertLess(faint_fraction(page, (100, 118, 110, 122)), 0.001)
+
+    def test_back_side_with_only_a_yellow_highlight_is_kept(self):
+        # Highlighter on the warm paper; in Gray mode it is only about 14 levels darker than the paper.
+        highlight = back_side(reverse_lines=20, marks=[((40, 150, 120, 155), (240, 233, 137))])
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(on_scanner(raw), scan_mode) for raw in (front(), highlight)],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [], result.log)
+                self.assertPageCount(result, 2)
+                self.assertGreater(faint_fraction(result.pages[1], (42, 151, 118, 154)), 0.95)
 
     def test_back_side_of_a_punched_sheet_is_dropped(self):
         holes = ((12, 108.5), (12, 188.5))

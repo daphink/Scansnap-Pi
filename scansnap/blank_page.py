@@ -10,9 +10,14 @@ from __future__ import annotations
 from PIL import Image, ImageChops, ImageFilter
 
 MM_PER_INCH = 25.4
-# A pixel is a mark when one channel differs from the paper tone by at least this many levels. Paper
-# smoothing snaps paper and blurred show-through to the paper tone, so the remaining deviation is content.
-MARK_LEVELS = 32
+# A pixel is a mark when one channel differs from the paper tone by at least this many levels, averaged
+# over its 3x3 neighbourhood. Paper smoothing snaps paper and blurred show-through to the paper tone, so
+# the remaining deviation is content, down to faint pencil.
+MARK_LEVELS = 16
+# Wide faint marks (highlighter in grayscale) are fainter still but cover whole areas: cells of
+# FAINT_CELL_MM that differ by FAINT_LEVELS on average, in blocks of at least 3x3 cells.
+FAINT_LEVELS = 8
+FAINT_CELL_MM = 0.5
 # Specks narrower than this are dust or noise, not content (morphological opening).
 SPECK_MM = 0.25
 # Ignore this band along the sheet edges: remnants of the scanner background and the sheet's edge shadow.
@@ -41,9 +46,14 @@ def mark_mask(image: Image.Image, resolution: int) -> Image.Image:
     for band, tone in zip(image.split(), paper_tone(image)):
         band_deviation = band.point(lambda value, tone=tone: abs(value - tone))
         deviation = band_deviation if deviation is None else ImageChops.lighter(deviation, band_deviation)
-    mask = deviation.point(lambda value: 255 if value >= MARK_LEVELS else 0)
+    mask = deviation.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if value >= MARK_LEVELS else 0)
     size = max(3, round(SPECK_MM * resolution / MM_PER_INCH) | 1)
     mask = mask.filter(ImageFilter.MinFilter(size)).filter(ImageFilter.MaxFilter(size))
+    factor = max(1, round(FAINT_CELL_MM * resolution / MM_PER_INCH))
+    faint = deviation.reduce(factor).point(lambda value: 255 if value >= FAINT_LEVELS else 0)
+    faint = faint.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
+    mask = ImageChops.lighter(mask, faint.resize(mask.size, Image.Resampling.NEAREST,
+                                                 box=(0, 0, mask.width / factor, mask.height / factor)))
     band = round(EDGE_BAND_MM * resolution / MM_PER_INCH)
     clean = Image.new("L", mask.size, 0)
     if mask.width > 2 * band and mask.height > 2 * band:

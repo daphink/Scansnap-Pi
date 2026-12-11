@@ -14,7 +14,7 @@ MM_PER_INCH = 25.4
 
 ANALYSIS_DPI = 300      # Pages are judged at about this resolution.
 DARK = 64               # Ink core: darker than this.
-MIDTONE_LIGHT = 224     # Visible neutral midtones lie between DARK and this.
+MIDTONE_LIGHT = 240     # Visible neutral tones (midtones and faint marks) lie between DARK and this.
 EDGE_REACH_MM = 0.25    # Midtones this close to ink are its antialiased or blurred edge.
 GRAY_AREA_MM2 = 1.0     # This much midtone area away from ink makes a grayscale page.
 CHROMA = 20             # Colored: channel spread at least this,
@@ -44,7 +44,8 @@ def _has_midtones(luma: Image.Image, resolution: float) -> bool:
     """Whether the page holds neutral midtones that are not just the edges of ink."""
     near_ink = _grow(luma.point(lambda value: 255 if value < DARK else 0),
                      round(EDGE_REACH_MM * resolution / MM_PER_INCH))
-    midtones = luma.point(lambda value: 255 if DARK <= value < MIDTONE_LIGHT else 0)
+    # Averaged over 3x3 pixels, so grain and specks of Show-through left on the paper do not count.
+    midtones = luma.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if DARK <= value < MIDTONE_LIGHT else 0)
     return _area_mm2(ImageChops.subtract(midtones, near_ink), resolution) >= GRAY_AREA_MM2
 
 

@@ -5,8 +5,8 @@ import unittest
 
 from PIL import Image, ImageFilter
 
-from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, body_lines, photo, shaded, show_through,
-                      mm_box, text_page, textured)
+from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, body_lines, highlight, photo, shaded,
+                      show_through, mm_box, text_page, textured)
 
 WARM_PAPER = (240, 238, 232)
 
@@ -34,6 +34,21 @@ class PaperSmoothingTest(PipelineTestCase):
                     self.assertPaperColor(page, yellow, tolerance=8, box_mm=box)
                     # A whole cropped page includes JPEG ringing around text on coloured paper.
                     self.assertBackgroundUniform(page, 1.5 if box is None else 1.0, box_mm=box)
+
+    def test_yellow_highlight_stays_visible_as_gray_in_gray_mode(self):
+        # Gray mode captures luminance only: the highlighter is just 15 levels below the paper.
+        band = (30, 200, 150, 206)
+        raw = highlight(text_page(body_lines(6)), band, HIGHLIGHTER)
+        raw = textured(highlight(raw, (23, 34, 160, 39.5), HIGHLIGHTER), amplitude=4)  # over the second line
+        page = self.run_worker([as_captured(raw, "Gray")], SCAN_MODE="Gray").pages[0]
+        inner = (32, 201, 148, 205)
+        self.assertMarkPresent(page, inner, darker_than=249, min_fraction=0.95)
+        self.assertMarkAbsent(page, inner, darker_than=225)
+        self.assertPaperColor(page, (255, 255, 255), tolerance=3, box_mm=(30, 220, 150, 240))
+        self.assertTextContains(page, body_lines(6)[1].split())
+
+
+HIGHLIGHTER = (255, 250, 150)  # Yellow highlighter on white paper, luminance about 240.
 
 
 class ShowThroughTest(PipelineTestCase):

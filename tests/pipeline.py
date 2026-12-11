@@ -112,6 +112,14 @@ def add_mark(raw: RawPage, box_mm, color=(0, 0, 0)) -> RawPage:
     return RawPage(image, raw.dpi)
 
 
+def highlight(raw: RawPage, box_mm, color=(255, 250, 150)) -> RawPage:
+    """Highlighter over a rectangle: multiplies the page, so text under it stays."""
+    layer = Image.new(raw.image.mode, raw.image.size, "white")
+    fill = color if raw.image.mode == "RGB" else round(sum(color) / 3)
+    ImageDraw.Draw(layer).rectangle(mm_box(box_mm, raw.dpi), fill=fill)
+    return RawPage(ImageChops.multiply(raw.image, layer), raw.dpi)
+
+
 def skewed(raw: RawPage, degrees: float, paper=None) -> RawPage:
     """The page content rotated counterclockwise by degrees, as when a sheet is fed askew."""
     if paper is None:
