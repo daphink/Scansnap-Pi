@@ -53,7 +53,7 @@ with open(sys.argv[1], "a", encoding="utf-8", buffering=1) as log:
         sys.stdout.flush()
 ' "$LOG_FILE") 2>&1
 printf 'Job started: action=%s, source=%s, profile=%s, resolution=%s dpi\n' \
-  "$ACTION" "${SCAN_SOURCE:-ADF Duplex}" "${SCAN_MODE:-Color}" "${SCAN_RESOLUTION:-300}"
+  "$ACTION" "${SCAN_SOURCE:-ADF Duplex}" "${SCAN_MODE:-Auto}" "${SCAN_RESOLUTION:-300}"
 
 DEVICE="${SCANBD_DEVICE:-}"
 DEVICE_ARGS=()
@@ -64,15 +64,12 @@ if [ "$ACTION" = "--test" ]; then
   rm -f "$TEST_PDF"
 fi
 PROFILE_ARGS=()
-DEVICE_MODE="${SCAN_MODE:-Color}"
+DEVICE_MODE="${SCAN_MODE:-Auto}"
 if [ "$DEVICE_MODE" = "Auto" ]; then
   DEVICE_MODE="Color"
 fi
 if [ "$DEVICE_MODE" = "Color" ]; then
   PROFILE_ARGS=(--bgcolor White)
-  if [ "${SCAN_SMOOTH_BACKGROUND:-${SCAN_REMOVE_BACKGROUND:-1}}" = "1" ]; then
-    PROFILE_ARGS+=(--emphasis -32)
-  fi
 elif [ "$DEVICE_MODE" = "Lineart" ]; then
   PROFILE_ARGS=(--threshold 150)
 fi
