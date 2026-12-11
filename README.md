@@ -64,7 +64,7 @@ ScanSnap Pi turns a Raspberry Pi and a USB-connected Fujitsu ScanSnap iX500 into
 
 ## Scan workflow
 
-`scanbd` handles the physical button. [scan.sh](scansnap/scan.sh) captures pages using the saved profile and hands them to the queue. [process.py](scansnap/process.py) removes blank pages, runs OCR with OCRmyPDF, and creates a searchable PDF. It uses the first plausible date in the text or today’s date. It generates a title from the sender and document type, with optional LLM-based title generation, and can upload the result via WebDAV.
+`scanbd` handles the physical button. [scan.sh](scansnap/scan.sh) captures pages using the saved profile and hands them to the queue. [process.py](scansnap/process.py) removes blank pages, runs OCR with OCRmyPDF, and creates a searchable PDF. Tesseract reads a separate OCR image of each page ([ocr_image.py](scansnap/ocr_image.py): grayscale, at least 300 dpi, light noise smoothing, a 10 px white border, Sauvola binarisation) with the tessdata_best models for German and English; the PDF stores only the page image with the recognised text as an invisible layer. It uses the first plausible date in the text or today’s date. It generates a title from the sender and document type, with optional LLM-based title generation, and can upload the result via WebDAV.
 
 The scan script stores raw pages and a snapshot of the active settings in `/var/lib/scansnap/queue/scansnap-pi-scan.*`, then releases the scanner. The worker processes batches in order. Each batch becomes a separate document. The web interface shows queued, active, completed, and failed jobs.
 

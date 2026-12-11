@@ -91,6 +91,15 @@ def text_page(lines, size_mm=(210, 297), dpi=300, paper=(255, 255, 255), ink=(0,
     return RawPage(image, dpi)
 
 
+def text_line_boxes_mm(lines, dpi=300, text_mm=4.5) -> list[tuple[float, float, float, float]]:
+    """Where text_page draws each line: (left, top, right, bottom) in mm of its inked glyphs."""
+    px = dpi / MM_PER_INCH
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    return [tuple(value / px for value in draw.textbbox((25 * px, (25 + row * text_mm * 2) * px), line,
+                                                         font=font(round(text_mm * px))))
+            for row, line in enumerate(lines)]
+
+
 def mm_box(box_mm, dpi) -> tuple[int, int, int, int]:
     return tuple(round(value * dpi / MM_PER_INCH) for value in box_mm)
 
@@ -118,6 +127,17 @@ def textured(raw: RawPage, amplitude=12) -> RawPage:
     if raw.image.mode == "RGB":
         noise = Image.merge("RGB", (noise, noise, noise))
     return RawPage(ImageChops.subtract(raw.image, noise, 1.0, 128), raw.dpi)
+
+
+def shaded(raw: RawPage, darkest=110) -> RawPage:
+    """Uneven background: a shadow that darkens paper and ink towards the bottom-right corner
+    (darkest is the factor there, 255 = no shadow), as from a fold or a curled sheet."""
+    width, height = raw.image.size
+    shadow = Image.linear_gradient("L").rotate(45, expand=True).resize((width, height))
+    shadow = shadow.point(lambda value: 255 - (255 - darkest) * value // 255)
+    if raw.image.mode == "RGB":
+        shadow = Image.merge("RGB", (shadow, shadow, shadow))
+    return RawPage(ImageChops.multiply(raw.image, shadow), raw.dpi)
 
 
 def photo(raw: RawPage, box_mm, color=True) -> RawPage:
@@ -324,6 +344,14 @@ class PdfPage:
         return subprocess.run(["pdftotext", "-f", str(self.number), "-l", str(self.number), "-layout",
                                str(self.pdf), "-"], capture_output=True, text=True, check=True).stdout
 
+
+    def word_boxes(self) -> list[tuple[str, tuple[float, float, float, float]]]:
+        """Words of the text layer with their boxes (left, top, right, bottom) in mm."""
+        html = subprocess.run(["pdftotext", "-f", str(self.number), "-l", str(self.number), "-bbox",
+                               str(self.pdf), "-"], capture_output=True, text=True, check=True).stdout
+        return [(word, tuple(float(value) * MM_PER_INCH / 72 for value in box))
+                for *box, word in re.findall(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" '
+                                             r'yMax="([\d.]+)">([^<]*)</word>', html)]
 
     def word_recall(self, words) -> float:
         """Share of the given words found as whole words in the page's text layer."""

@@ -17,6 +17,10 @@ import img2pdf
 import requests
 from PIL import Image, ImageChops, ImageStat
 
+# Text is recognised from a separate OCR image (see ocr_image.py) that Tesseract binarises adaptively.
+OCR_IMAGE_PLUGIN = Path(__file__).with_name("ocr_image.py")
+OCR_THRESHOLDING = "sauvola"
+
 MONTHS = {
     "januar": 1, "jan": 1, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3,
     "april": 4, "apr": 4, "mai": 5, "juni": 6, "jun": 6, "juli": 7, "jul": 7,
@@ -70,7 +74,8 @@ def build_pdf(pages, out: Path):
     image_compression = "jpeg" if scan_mode in {"Gray", "Color", "Auto"} else "lossless"
     subprocess.run(
         ["ocrmypdf", "-l", env("OCR_LANG", "deu+eng"), "--deskew", "--rotate-pages",
-         "--rotate-pages-threshold", "8",
+         "--rotate-pages-threshold", "8", "--plugin", str(OCR_IMAGE_PLUGIN),
+         "--tesseract-thresholding", OCR_THRESHOLDING,
          "--optimize", "2", "--output-type", "pdfa-2", "--pdfa-image-compression", image_compression,
          "--jpeg-quality", "82", str(raw), str(out)],
         check=True,
