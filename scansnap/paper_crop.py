@@ -11,6 +11,8 @@ from statistics import median
 
 from PIL import Image, ImageFilter
 
+from units import mm_to_px
+
 DETECT_DPI = 100          # Resolution of the sample used to find the sheet edges
 MIN_CONTRAST = 48         # Paper must be at least this much lighter than the scanner background
 MIN_SHEET_MM = 25         # Smaller pages are not searched for a sheet
@@ -23,7 +25,7 @@ INSET_MM = 0.5            # Trimmed inside each detected edge to drop its blurre
 
 def straighten_and_crop(image: Image.Image, resolution: int) -> Image.Image:
     """Return the sheet on the page, straightened and trimmed to its edges (Paper crop)."""
-    if min(image.size) < MIN_SHEET_MM * resolution / 25.4:
+    if min(image.size) < mm_to_px(MIN_SHEET_MM, resolution):
         return image
     sample, scale = _sample(image, resolution)
     tones = _tones(sample)
@@ -154,7 +156,7 @@ def _edges(mask: Image.Image) -> dict[str, _Edge]:
 
 
 def _crop(image: Image.Image, edges: dict[str, _Edge], scale: float, resolution: int) -> Image.Image:
-    inset = INSET_MM * resolution / 25.4
+    inset = mm_to_px(INSET_MM, resolution)
     found = {side: edge.position() * scale + inset for side, edge in edges.items() if edge.angle is not None}
     if not found:
         return image

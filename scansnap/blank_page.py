@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from PIL import Image, ImageChops, ImageFilter
 
-MM_PER_INCH = 25.4
+from units import mm_to_px, px_to_mm
+
 # A pixel is a mark when one channel differs from the paper tone by at least this many levels, averaged
 # over its 3x3 neighbourhood. Paper smoothing snaps paper and blurred show-through to the paper tone, so
 # the remaining deviation is content, down to faint pencil.
@@ -47,14 +48,14 @@ def mark_mask(image: Image.Image, resolution: int) -> Image.Image:
         band_deviation = band.point(lambda value, tone=tone: abs(value - tone))
         deviation = band_deviation if deviation is None else ImageChops.lighter(deviation, band_deviation)
     mask = deviation.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if value >= MARK_LEVELS else 0)
-    size = max(3, round(SPECK_MM * resolution / MM_PER_INCH) | 1)
+    size = max(3, round(mm_to_px(SPECK_MM, resolution)) | 1)
     mask = mask.filter(ImageFilter.MinFilter(size)).filter(ImageFilter.MaxFilter(size))
-    factor = max(1, round(FAINT_CELL_MM * resolution / MM_PER_INCH))
+    factor = max(1, round(mm_to_px(FAINT_CELL_MM, resolution)))
     faint = deviation.reduce(factor).point(lambda value: 255 if value >= FAINT_LEVELS else 0)
     faint = faint.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
     mask = ImageChops.lighter(mask, faint.resize(mask.size, Image.Resampling.NEAREST,
                                                  box=(0, 0, mask.width / factor, mask.height / factor)))
-    band = round(EDGE_BAND_MM * resolution / MM_PER_INCH)
+    band = round(mm_to_px(EDGE_BAND_MM, resolution))
     clean = Image.new("L", mask.size, 0)
     if mask.width > 2 * band and mask.height > 2 * band:
         clean.paste(mask.crop((band, band, mask.width - band, mask.height - band)), (band, band))
@@ -103,12 +104,12 @@ def is_punch_hole(members: list[int], width: int, height: int, cell_mm: float) -
 def mark_area_mm2(image: Image.Image, resolution: int) -> float:
     """Total area of the marks on a prepared Page image in mm², punch holes not counted."""
     mask = mark_mask(image, resolution)
-    pixel_mm2 = (MM_PER_INCH / resolution) ** 2
+    pixel_mm2 = px_to_mm(1, resolution) ** 2
     if not mask.getbbox():
         return 0.0
-    factor = max(1, round(CELL_MM * resolution / MM_PER_INCH))
+    factor = max(1, round(mm_to_px(CELL_MM, resolution)))
     cells = mask.reduce(factor)  # Mean per cell: the share of mark pixels in it.
-    cell_mm = factor * MM_PER_INCH / resolution
+    cell_mm = px_to_mm(factor, resolution)
     values = cells.getdata()
     area = 0.0
     for members in components(cells):

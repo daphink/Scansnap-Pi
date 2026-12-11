@@ -9,8 +9,7 @@ from __future__ import annotations
 from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
 
 from page_image import WHITE_SPREAD
-
-MM_PER_INCH = 25.4
+from units import mm_to_px, px_to_mm
 
 ANALYSIS_DPI = 300      # Pages are judged at about this resolution.
 DARK = 64               # Ink core: darker than this.
@@ -30,7 +29,7 @@ def _area_mm2(mask: Image.Image, resolution: float) -> float:
     """Area of the set pixels of mask, without isolated single pixels (noise)."""
     neighbours = mask.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if value >= 85 else 0)
     pixels = ImageChops.darker(mask, neighbours).histogram()[255]
-    return pixels * (MM_PER_INCH / resolution) ** 2
+    return pixels * px_to_mm(1, resolution) ** 2
 
 
 def _grow(mask: Image.Image, pixels: int) -> Image.Image:
@@ -43,7 +42,7 @@ def _grow(mask: Image.Image, pixels: int) -> Image.Image:
 def _has_midtones(luma: Image.Image, resolution: float) -> bool:
     """Whether the page holds neutral midtones that are not just the edges of ink."""
     near_ink = _grow(luma.point(lambda value: 255 if value < DARK else 0),
-                     round(EDGE_REACH_MM * resolution / MM_PER_INCH))
+                     round(mm_to_px(EDGE_REACH_MM, resolution)))
     # Averaged over 3x3 pixels, so grain and specks of Show-through left on the paper do not count.
     midtones = luma.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if DARK <= value < MIDTONE_LIGHT else 0)
     return _area_mm2(ImageChops.subtract(midtones, near_ink), resolution) >= GRAY_AREA_MM2
@@ -63,7 +62,7 @@ def _has_color(sample: Image.Image, resolution: float) -> bool:
     and sensor noise, do not count while strokes wider than the neighbourhood do."""
     if _paper_is_colored(sample):
         return True
-    size = 2 * max(1, round(CHANNEL_SHIFT_MM * resolution / MM_PER_INCH)) + 1
+    size = 2 * max(1, round(mm_to_px(CHANNEL_SHIFT_MM, resolution))) + 1
     bands = sample.split()
     lows = [band.filter(ImageFilter.MinFilter(size)) for band in bands]
     highs = [band.filter(ImageFilter.MaxFilter(size)) for band in bands]
@@ -93,7 +92,7 @@ def binarise(page_image: Image.Image, resolution: int) -> Image.Image:
     A pixel is black when it is darker than its surroundings by enough contrast, so faint pencil
     marks and pale rules on plain paper stay; tones that a fixed threshold made black stay black."""
     luma = page_image.convert("L")
-    radius = max(1, round(THRESHOLD_WINDOW_MM / 2 * resolution / MM_PER_INCH))
+    radius = max(1, round(mm_to_px(THRESHOLD_WINDOW_MM / 2, resolution)))
     mean = luma.filter(ImageFilter.BoxBlur(radius))
     # Mean absolute deviation from the local mean, an 8-bit stand-in for the standard deviation.
     deviation = ImageChops.difference(luma, mean).filter(ImageFilter.BoxBlur(radius))

@@ -12,8 +12,7 @@ from statistics import median
 from PIL import Image, ImageChops, ImageFilter, ImageMath
 
 from blank_page import components
-
-MM_PER_INCH = 25.4
+from units import mm_to_px, px_to_mm
 
 CELL_MM = 1.35          # Background is estimated from the brightest pixel per cell of about this size.
 SMOOTH_RADIUS_MM = 4    # Paper shading is smoothed over about this distance;
@@ -57,7 +56,7 @@ def _brightest_cells(luma: Image.Image, resolution: int) -> tuple[Image.Image, i
     box = max(1, round(resolution / 150))
     brightest = luma.reduce(box)  # Averaging first keeps single grain pixels from dominating.
     cell = box
-    while cell * MM_PER_INCH / resolution < CELL_MM:
+    while px_to_mm(cell, resolution) < CELL_MM:
         brightest = _max_pool(brightest)
         cell *= 2
     return brightest, cell
@@ -196,7 +195,7 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
     bias = paper_level / paper_luma if paper_luma else 1.0
 
     black = _ink_level(luma, paper_luma) * 255 / max(1, paper_luma)
-    cell_mm = cell * MM_PER_INCH / resolution
+    cell_mm = px_to_mm(cell, resolution)
     pictures = _picture_cells(brightest, paper_luma, cell_mm)
     # Faint fills are content: the paper's shading is estimated around them, not on them.
     fills = _faint_fills(brightest, paper_luma, cell_mm, pictures)
@@ -214,7 +213,7 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
 
     result = Image.new(image.mode, image.size)
     width, height = image.size
-    margin = max(4, round(MARGIN_MM * resolution / MM_PER_INCH))
+    margin = max(4, round(mm_to_px(MARGIN_MM, resolution)))
     for top in range(0, height, STRIP_ROWS):
         bottom = min(height, top + STRIP_ROWS)
         # Filters need neighbouring rows: work on an overlapping strip, keep its middle.
@@ -269,7 +268,7 @@ def _sharp_detail(deviation: Image.Image, resolution: int) -> Image.Image:
     edges = ImageChops.subtract(needed, fine).point(lambda value: 0 if value else 255)
     # Keep edges that continue over neighbouring pixels; single grain pixels do not.
     edges = edges.filter(ImageFilter.BoxBlur(1)).point(lambda value: 255 if value >= 80 else 0)
-    reach = max(1, round(SHARP_REACH_MM * resolution / MM_PER_INCH))
+    reach = max(1, round(mm_to_px(SHARP_REACH_MM, resolution)))
     return edges.filter(ImageFilter.BoxBlur(reach)).point(lambda value: 255 if value else 0)
 
 
