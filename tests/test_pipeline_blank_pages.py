@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from PIL import Image, ImageChops
+
 from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, blank_sheet, body_lines, on_scanner_background,
-                      punch_holes, run_worker, shaded, show_through, text_page, textured)
+                      punch_holes, run_worker, show_through, text_page, textured)
 
 WARM_PAPER = (240, 238, 232)
 FRAME = (222, 312)
@@ -22,7 +24,17 @@ def back_side(*, reverse_lines=0, depth=24, marks=()) -> RawPage:
         raw = add_mark(raw, box_mm, color)
     if reverse_lines:
         raw = show_through(raw, body_lines(reverse_lines), depth=depth)
-    return textured(shaded(raw, darkest=232), amplitude=4)
+    return textured(soft_shadow(raw, darkest=232), amplitude=4)
+
+
+def soft_shadow(raw: RawPage, darkest: int) -> RawPage:
+    """A smooth shadow towards the bottom-right corner. (shaded() has a hard step where its rotated
+    gradient ends, which crosses the show-through as a crisp edge.)"""
+    down = Image.linear_gradient("L")
+    shadow = ImageChops.add(down, down.transpose(Image.Transpose.ROTATE_90), scale=2)
+    shadow = shadow.resize(raw.image.size, Image.Resampling.BILINEAR)
+    shadow = shadow.point(lambda value: 255 - (255 - darkest) * value // 255)
+    return RawPage(ImageChops.multiply(raw.image, Image.merge("RGB", (shadow,) * 3)), raw.dpi)
 
 
 def on_scanner(raw: RawPage, degrees=0.6) -> RawPage:
