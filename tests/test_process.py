@@ -68,13 +68,10 @@ class PaperSmoothingTest(unittest.TestCase):
                             self.assertEqual(result.mode, "L" if mode == "Gray" else "RGB")
                             self.assertAlmostEqual(result.info["dpi"][0], 200, places=1)
                             gray = result.convert("L")
-                            if mode == "Auto":
-                                self.assertLess(result.width, page.width)
-                            else:
-                                self.assertEqual(result.size, page.size)
-                                self.assertEqual(gray.crop((0, 0, 400, 100)).getextrema(), (255, 255))
-                                self.assertLess(gray.getpixel((200, 183)), 40)
-                                if mode == "Color":
-                                    red, green, blue = result.getpixel((170, 235))
-                                    self.assertGreater(red, 180)
-                                    self.assertLess(max(green, blue), 80)
+                            self.assertEqual(result.size, page.size)
+                            self.assertEqual(gray.crop((0, 0, 400, 100)).getextrema(), (255, 255))
+                            self.assertLess(gray.getpixel((200, 183)), 40)
+                            if mode != "Gray":
+                                red, green, blue = result.getpixel((170, 235))
+                                self.assertGreater(red, 180)
+                                self.assertLess(max(green, blue), 80)

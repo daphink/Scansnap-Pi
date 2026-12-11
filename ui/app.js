@@ -17,8 +17,8 @@ const logTime = new Intl.DateTimeFormat(locale, { timeZone: "UTC", timeStyle: "m
 
 const defaults = {
   scan_source: "ADF Duplex",
-  scan_mode: "Color",
-  scan_smooth_background: "1",
+  scan_mode: "Auto",
+  scan_storage_level: "balanced",
   scan_auto_paper: "1",
   scan_resolution: "300",
   ocr_lang: "deu+eng",
@@ -38,6 +38,11 @@ const scanProfiles = [
   ["Color", t("profile.color")],
 ];
 const profileLabels = Object.fromEntries(scanProfiles);
+const storageLevels = [
+  ["compact", "profile.storageCompact", "profile.storageCompactHint"],
+  ["balanced", "profile.storageBalanced", "profile.storageBalancedHint"],
+  ["maximum", "profile.storageMaximum", "profile.storageMaximumHint"],
+];
 const scanPhaseLabels = {
   starting: t("phase.starting"),
   scan: t("phase.scan"),
@@ -183,7 +188,7 @@ function ConfigPage() {
       ...data,
       scan_source: data.scan_source || defaults.scan_source,
       scan_mode: data.scan_mode || defaults.scan_mode,
-      scan_smooth_background: data.scan_smooth_background || defaults.scan_smooth_background,
+      scan_storage_level: data.scan_storage_level || defaults.scan_storage_level,
       scan_auto_paper: data.scan_auto_paper || defaults.scan_auto_paper,
       scan_resolution: data.scan_resolution || defaults.scan_resolution,
       ocr_lang: data.ocr_lang || defaults.ocr_lang,
@@ -514,7 +519,13 @@ function ConfigPage() {
                       ${scanProfiles.map(([value, label]) => html`<button key=${value} type="button" aria-pressed=${config.scan_mode === value} onClick=${() => update("scan_mode", value)} title=${value === "Auto" ? t("profile.autoHint") : value === "Color" ? t("profile.colorHint") : label} className=${`min-h-9 rounded-md px-2 text-xs font-medium transition ${config.scan_mode === value ? "bg-emerald-300 text-emerald-950 shadow-sm" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>${label}</button>`)}
                     </div>
                     ${config.scan_mode === "Auto" && html`<p className="mb-0 mt-2 text-xs text-zinc-500">${t("profile.autoDetail")}</p>`}
-                    ${["Auto", "Color", "Gray"].includes(config.scan_mode) && React.createElement(Toggle, { checked: config.scan_smooth_background !== "0", onChange: event => update("scan_smooth_background", event.target.checked ? "1" : "0"), label: t("profile.smooth"), detail: t("profile.smoothDetail") })}
+                  </div>
+                  <div className="col-span-2 min-w-0">
+                    <span id="storageLevelLabel" className="mb-2 block text-xs font-medium text-zinc-400">${t("profile.storage")}</span>
+                    <div role="group" aria-labelledby="storageLevelLabel" aria-describedby="storageLevelDetail" className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-zinc-950/50 p-1">
+                      ${storageLevels.map(([value, label, hint]) => html`<button key=${value} type="button" aria-pressed=${config.scan_storage_level === value} onClick=${() => update("scan_storage_level", value)} title=${t(hint)} className=${`min-h-9 rounded-md px-2 text-xs font-medium transition ${config.scan_storage_level === value ? "bg-emerald-300 text-emerald-950 shadow-sm" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>${t(label)}</button>`)}
+                    </div>
+                    <p id="storageLevelDetail" className="mb-0 mt-2 text-xs text-zinc-500">${t("profile.storageDetail")}</p>
                   </div>
                   <div className="col-span-2 rounded-lg border border-white/10 bg-zinc-950/30 px-3">${React.createElement(Toggle, { checked: config.scan_auto_paper !== "0", onChange: event => update("scan_auto_paper", event.target.checked ? "1" : "0"), label: t("profile.autoSize"), detail: t("profile.autoSizeDetail") })}</div>
                   ${React.createElement(SelectField, { id: "resolution", label: t("profile.resolution"), value: config.scan_resolution, onChange: value => update("scan_resolution", value), options: [["200", "200 dpi"], ["300", "300 dpi"], ["600", "600 dpi"]] })}

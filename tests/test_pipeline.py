@@ -30,7 +30,7 @@ class WorkerPipelineTest(PipelineTestCase):
                 self.assertPageImage(result.pages[0], encoding="jpeg", page_mode=page_mode)
 
     def test_lineart_profile_stores_bilevel_page_losslessly(self):
-        result = self.run_worker([text_page(body_lines(), mode="1")], SCAN_MODE="Lineart")
+        result = self.run_worker([as_captured(text_page(body_lines()), "Lineart")], SCAN_MODE="Lineart")
         self.assertPageImage(result.pages[0], page_mode="bw", lossless=True)
 
     def test_mixed_batch_reports_bytes_per_page(self):

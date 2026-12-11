@@ -7,10 +7,21 @@ ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates dbus dbus-bin ocrmypdf openbsd-inetd openssl pngquant poppler-utils procps \
+        ca-certificates dbus dbus-bin jbig2 ocrmypdf openbsd-inetd openssl pngquant poppler-utils procps \
         python3-img2pdf python3-pil python3-requests python3-venv sane-utils scanbd \
         sudo tesseract-ocr-deu tesseract-ocr-eng tini util-linux \
     && rm -rf /var/lib/apt/lists/*
+
+# Replace Debian's deu and eng models with Tesseract's most accurate models (tessdata_best 4.1.0).
+RUN cd /usr/share/tesseract-ocr/5/tessdata \
+    && for model in deu:8407331d6aa0229dc927685c01a7938fc5a641d1a9524f74838cdac599f0d06e \
+                    eng:8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba; do \
+        language=${model%%:*}; \
+        python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+            "https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/$language.traineddata" "$language.best" \
+        && echo "${model#*:}  $language.best" | sha256sum -c - \
+        && chmod 644 "$language.best" && mv "$language.best" "$language.traineddata" || exit 1; \
+    done
 
 WORKDIR /opt/scansnap
 COPY requirements.txt ./

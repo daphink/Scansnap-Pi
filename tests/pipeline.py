@@ -91,6 +91,15 @@ def text_page(lines, size_mm=(210, 297), dpi=300, paper=(255, 255, 255), ink=(0,
     return RawPage(image, dpi)
 
 
+def text_line_boxes_mm(lines, dpi=300, text_mm=4.5) -> list[tuple[float, float, float, float]]:
+    """Where text_page draws each line: (left, top, right, bottom) in mm of its inked glyphs."""
+    px = dpi / MM_PER_INCH
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    return [tuple(value / px for value in draw.textbbox((25 * px, (25 + row * text_mm * 2) * px), line,
+                                                         font=font(round(text_mm * px))))
+            for row, line in enumerate(lines)]
+
+
 def mm_box(box_mm, dpi) -> tuple[int, int, int, int]:
     return tuple(round(value * dpi / MM_PER_INCH) for value in box_mm)
 
@@ -120,15 +129,15 @@ def textured(raw: RawPage, amplitude=12) -> RawPage:
     return RawPage(ImageChops.subtract(raw.image, noise, 1.0, 128), raw.dpi)
 
 
-def shaded(raw: RawPage, depth=30) -> RawPage:
-    """Uneven illumination: the page darkens smoothly by up to depth levels towards the bottom right."""
+def shaded(raw: RawPage, darkest=110) -> RawPage:
+    """Uneven background: a shadow that darkens paper and ink towards the bottom-right corner
+    (darkest is the factor there, 255 = no shadow), as from a fold or a curled sheet."""
     width, height = raw.image.size
-    ramp = Image.linear_gradient("L").resize((width, height))
-    across = Image.linear_gradient("L").rotate(90).resize((width, height))
-    shade = ImageChops.add(ramp, across, scale=2).point(lambda value: round(value * depth / 255))
+    shadow = Image.linear_gradient("L").rotate(45, expand=True).resize((width, height))
+    shadow = shadow.point(lambda value: 255 - (255 - darkest) * value // 255)
     if raw.image.mode == "RGB":
-        shade = Image.merge("RGB", (shade, shade, shade))
-    return RawPage(ImageChops.subtract(raw.image, shade), raw.dpi)
+        shadow = Image.merge("RGB", (shadow, shadow, shadow))
+    return RawPage(ImageChops.multiply(raw.image, shadow), raw.dpi)
 
 
 def show_through(raw: RawPage, reverse_lines, depth=24, blur_mm=0.3, text_mm=4.5) -> RawPage:
@@ -158,14 +167,38 @@ def photo(raw: RawPage, box_mm, color=True) -> RawPage:
     return RawPage(image, raw.dpi)
 
 
-def as_captured(raw: RawPage, scan_mode: str, threshold=150) -> RawPage:
-    """The raw page as the scanner delivers it for a Scan mode: RGB, grayscale or bilevel."""
+def punch_holes(raw: RawPage, centers_mm, diameter_mm=6.0) -> RawPage:
+    """Holes through the sheet (transparent in the returned RGBA page), as from a hole punch.
+    on_scanner_background shows the scanner background through them."""
+    image = raw.image.convert("RGBA")
+    alpha = image.getchannel("A")
+    draw = ImageDraw.Draw(alpha)
+    radius = diameter_mm / 2
+    for x, y in centers_mm:
+        draw.ellipse(mm_box((x - radius, y - radius, x + radius, y + radius), raw.dpi), fill=0)
+    image.putalpha(alpha)
+    return RawPage(image, raw.dpi)
+
+
+def on_scanner_background(raw: RawPage, degrees=0.0, offset_mm=(0.0, 0.0), frame_mm=(220, 310),
+                          background=(45, 45, 45)) -> RawPage:
+    """The sheet as captured with the scanner background around it: rotated counterclockwise by
+    degrees, its center moved by offset_mm from the center of a frame_mm capture area."""
+    sheet = raw.image.convert("RGBA")
+    sheet = sheet.rotate(degrees, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
+    frame = Image.new("RGB", tuple(round(mm * raw.dpi / MM_PER_INCH) for mm in frame_mm), background)
+    left = round((frame.width - sheet.width) / 2 + offset_mm[0] * raw.dpi / MM_PER_INCH)
+    top = round((frame.height - sheet.height) / 2 + offset_mm[1] * raw.dpi / MM_PER_INCH)
+    frame.paste(sheet.convert("RGB"), (left, top), sheet.getchannel("A"))
+    return RawPage(frame, raw.dpi)
+
+
+def as_captured(raw: RawPage, scan_mode: str) -> RawPage:
+    """The raw page as the scanner delivers it for a Scan mode: RGB for Color and Auto,
+    grayscale for Gray and Lineart (the worker binarises Lineart pages)."""
     if scan_mode in {"Color", "Auto"}:
         return RawPage(raw.image.convert("RGB"), raw.dpi)
-    gray = raw.image.convert("L")
-    if scan_mode == "Lineart":
-        return RawPage(gray.point(lambda value: 255 if value >= threshold else 0, mode="1"), raw.dpi)
-    return RawPage(gray, raw.dpi)
+    return RawPage(raw.image.convert("L"), raw.dpi)
 
 
 # Inspecting the PDF ----------------------------------------------------------------------
@@ -347,6 +380,14 @@ class PdfPage:
         return subprocess.run(["pdftotext", "-f", str(self.number), "-l", str(self.number), "-layout",
                                str(self.pdf), "-"], capture_output=True, text=True, check=True).stdout
 
+
+    def word_boxes(self) -> list[tuple[str, tuple[float, float, float, float]]]:
+        """Words of the text layer with their boxes (left, top, right, bottom) in mm."""
+        html = subprocess.run(["pdftotext", "-f", str(self.number), "-l", str(self.number), "-bbox",
+                               str(self.pdf), "-"], capture_output=True, text=True, check=True).stdout
+        return [(word, tuple(float(value) * MM_PER_INCH / 72 for value in box))
+                for *box, word in re.findall(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" '
+                                             r'yMax="([\d.]+)">([^<]*)</word>', html)]
 
     def word_recall(self, words) -> float:
         """Share of the given words found as whole words in the page's text layer."""
