@@ -67,14 +67,11 @@ PROFILE_ARGS=()
 DEVICE_MODE="${SCAN_MODE:-Color}"
 if [ "$DEVICE_MODE" = "Auto" ]; then
   DEVICE_MODE="Color"
+elif [ "$DEVICE_MODE" = "Lineart" ]; then
+  DEVICE_MODE="Gray"  # The worker binarises black and white pages.
 fi
 if [ "$DEVICE_MODE" = "Color" ]; then
   PROFILE_ARGS=(--bgcolor White)
-  if [ "${SCAN_SMOOTH_BACKGROUND:-${SCAN_REMOVE_BACKGROUND:-1}}" = "1" ]; then
-    PROFILE_ARGS+=(--emphasis -32)
-  fi
-elif [ "$DEVICE_MODE" = "Lineart" ]; then
-  PROFILE_ARGS=(--threshold 150)
 fi
 AUTO_PAPER_ARGS=()
 if [ "${SCAN_AUTO_PAPER:-1}" = "1" ]; then
