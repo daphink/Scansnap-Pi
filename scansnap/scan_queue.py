@@ -18,6 +18,11 @@ import time
 QUEUE_DIR = Path(os.environ.get("SCANSNAP_QUEUE_DIR", "/var/lib/scansnap/queue"))
 ROOT = Path(os.environ.get("SCANSNAP_ROOT", "/opt/scansnap"))
 LOG_FILE = Path(os.environ.get("SCANSNAP_SCAN_LOG", "/var/lib/scansnap/scan.log"))
+# Raw test scans kept for comparing processing changes; outside the queue and its cleanup.
+RAW_DIR = Path(os.environ.get("SCANSNAP_RAW_DIR", "/var/lib/scansnap/raw"))
+# Settings that describe how raw pages were captured; never credentials.
+RAW_SETTINGS = ("SCAN_SOURCE", "SCAN_MODE", "SCAN_AUTO_PAPER", "SCAN_RESOLUTION",
+                "SCAN_PAGE_WIDTH", "SCAN_PAGE_HEIGHT", "OCR_LANG", "BLANK_STDDEV")
 FINISHED_RETENTION = 30 * 24 * 60 * 60
 CLEANUP_INTERVAL = 60 * 60
 CLEANUP_SUFFIX = ".cleanup"
@@ -56,6 +61,23 @@ def write_json(path: Path, data: dict) -> None:
             os.unlink(temporary)
 
 
+def keep_raw_pages(directory: Path, environment: dict[str, str]) -> None:
+    """Keep a copy of a test scan's raw pages and capture settings under RAW_DIR."""
+    pages = sorted(directory.glob("*.pnm"))
+    if not pages:
+        return
+    target = RAW_DIR / (time.strftime("%Y%m%d-%H%M%S-") + directory.name.rsplit(".", 1)[-1])
+    target.mkdir(parents=True)
+    for page in pages:
+        try:
+            os.link(page, target / page.name)  # The queue only unlinks its copy.
+        except OSError:
+            shutil.copy2(page, target / page.name)
+    settings = {key: environment[key] for key in RAW_SETTINGS if key in environment}
+    write_json(target / "settings.json", settings)
+    print(f"Raw pages kept: {target}", flush=True)
+
+
 def enqueue(directory: Path, kind: str, output: str) -> str:
     config = Path(os.environ.get("SCANSNAP_CONFIG", "/etc/scansnap/config.env"))
     environment = {}
@@ -71,6 +93,11 @@ def enqueue(directory: Path, kind: str, output: str) -> str:
     for page in directory.glob("*.pnm"):
         with page.open("rb") as stream:
             os.fsync(stream.fileno())
+    if kind == "test" and environment.get("SCAN_KEEP_RAW") == "1":
+        try:
+            keep_raw_pages(directory, environment)
+        except OSError as exc:
+            print(f"Could not keep raw pages: {exc}", file=sys.stderr, flush=True)
     identifier = directory.name
     write_json(directory / "job.json", {
         "id": identifier, "kind": kind,

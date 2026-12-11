@@ -173,6 +173,20 @@ class WebServerTest(HTTPSFixture):
         self.assertEqual(self.request("POST", "/api/logout", {}, session)[0], 200)
         self.assertEqual(self.request("GET", "/api/config", headers=session)[0], 401)
 
+    def test_keep_raw_scans_setting_is_off_by_default_and_saved(self):
+        status, headers, _ = self.request("POST", "/api/login", {"password": "local-test"})
+        cookie = SimpleCookie(headers["Set-Cookie"])["scansnap_session"]
+        session = {"Cookie": f"{cookie.key}={cookie.value}", "Origin": f"https://localhost:{self.port}",
+                   "Accept-Language": "en"}
+        self.config.write_text("SCAN_MODE=Gray\n")
+        self.assertEqual(json.loads(self.request("GET", "/api/config", headers=session)[2])["scan_keep_raw"], "0")
+        status, _, body = self.request("PUT", "/api/config", {"scan_keep_raw": "yes"}, session)
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "Invalid setting for keeping raw scans.")
+        self.assertEqual(self.request("PUT", "/api/config", {"scan_keep_raw": "1"}, session)[0], 200)
+        self.assertEqual(json.loads(self.request("GET", "/api/config", headers=session)[2])["scan_keep_raw"], "1")
+        self.assertIn("SCAN_KEEP_RAW=1", self.config.read_text())
+
     def test_page_and_api_follow_browser_language(self):
         for preference, language, login, error in (
             ("de-AT", "de", "Anmelden", "Passwort stimmt nicht."),

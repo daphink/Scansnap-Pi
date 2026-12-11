@@ -76,6 +76,7 @@ CONFIG_FIELDS = {
     "SCAN_PAGE_HEIGHT": "scan_page_height",
     "OCR_LANG": "ocr_lang",
     "BLANK_STDDEV": "blank_stddev",
+    "SCAN_KEEP_RAW": "scan_keep_raw",
 }
 RESOLUTIONS = {"200", "300", "600"}
 SOURCES = {"ADF Duplex", "ADF Front"}
@@ -223,6 +224,7 @@ def public_config() -> dict:
     values = read_config()
     result = {field: values.get(key, "") for key, field in CONFIG_FIELDS.items()}
     result["scan_auto_paper"] = values.get("SCAN_AUTO_PAPER", "1")
+    result["scan_keep_raw"] = values.get("SCAN_KEEP_RAW", "0")
     result["nextcloud_password_set"] = bool(
         values.get("NEXTCLOUD_APP_PASSWORD")
         and not values["NEXTCLOUD_APP_PASSWORD"].lower().startswith("xxxxx")
@@ -247,6 +249,8 @@ def validate_config(data: dict, current: dict[str, str]) -> dict[str, str]:
     values["SCAN_AUTO_PAPER"] = values.get("SCAN_AUTO_PAPER", "1")
     if values.get("SCAN_RESOLUTION", "300") not in RESOLUTIONS:
         raise ValueError(Message("errors.resolution"))
+    if values.get("SCAN_KEEP_RAW", "0") not in {"0", "1"}:
+        raise ValueError(Message("errors.keepRaw"))
     if values.get("OCR_LANG", "deu+eng") not in OCR_LANGUAGES:
         raise ValueError(Message("errors.ocr"))
     for key in ("SCAN_PAGE_WIDTH", "SCAN_PAGE_HEIGHT"):
