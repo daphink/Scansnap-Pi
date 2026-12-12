@@ -10,7 +10,8 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 from pipeline import (FOLDS_MM, PipelineTestCase, RawPage, add_mark, as_captured, as_delivered, blank_sheet, body_lines,
-                      folded_in_thirds, punch_holes, run_worker, show_through, text_page, textured)
+                      folded_in_thirds, punch_holes, run_worker, sheet_edges, show_through, text_at, text_page,
+                      textured)
 
 WARM_PAPER = (240, 238, 232)
 
@@ -75,22 +76,52 @@ class BlankPageTest(PipelineTestCase):
                 self.assertPageCount(result, 1)
 
     def test_faint_marks_on_and_across_a_crease_are_kept(self):
-        # Originals are shredded: a crisp pencil stroke 20 levels below the paper stays even where it
-        # runs along a crease (inside its shadow) or crosses it.
+        # Originals are shredded: crisp pencil strokes 20-25 levels below the paper stay even where they
+        # run along a crease (at its fold line or inside its shadow) or cross it, and so do a highlighter
+        # and a small stamp over a crease.
         along = (60, FOLDS_MM[1] - 0.15, 72, FOLDS_MM[1] + 0.15)
+        inside = (100, FOLDS_MM[1] + 1.5, 115, FOLDS_MM[1] + 1.8)
         across = (140, FOLDS_MM[0] - 6, 140.3, FOLDS_MM[0] + 6)
-        tone = (WARM_PAPER[0] - 20,) * 3
-        sheets = [front(folded=True), back_side(reverse_lines=20, folded=True, marks=[(along, tone)]),
-                  back_side(reverse_lines=20, folded=True, marks=[(across, tone)])]
+        highlighter = (40, FOLDS_MM[0] - 6, 120, FOLDS_MM[0] + 6)
+        stamp = (150, FOLDS_MM[1] - 3, 160, FOLDS_MM[1] + 3)
+        sheets = [front(folded=True),
+                  back_side(reverse_lines=20, folded=True, marks=[(along, (WARM_PAPER[0] - 20,) * 3)]),
+                  back_side(reverse_lines=20, folded=True, marks=[(across, (WARM_PAPER[0] - 20,) * 3)]),
+                  back_side(reverse_lines=20, folded=True, marks=[(inside, (WARM_PAPER[0] - 25,) * 3)]),
+                  back_side(reverse_lines=20, folded=True, marks=[(highlighter, (240, 233, 137))]),
+                  back_side(reverse_lines=20, folded=True, marks=[(stamp, (200, 40, 40))])]
         for scan_mode in ("Auto", "Gray"):
             with self.subTest(scan_mode=scan_mode):
                 result = self.run_worker([as_captured(as_delivered(raw), scan_mode) for raw in sheets],
                                          SCAN_MODE=scan_mode)
                 self.assertEqual(dropped_pages(result.log), [], result.log)
-                self.assertPageCount(result, 3)
+                self.assertPageCount(result, 6)
                 self.assertGreater(faint_fraction(result.pages[1], (61, FOLDS_MM[1] - 1, 71, FOLDS_MM[1] + 1)), 0.05)
                 self.assertGreater(faint_fraction(result.pages[2], (139, FOLDS_MM[0] - 5, 141.3, FOLDS_MM[0] + 5)),
                                    0.05)
+                self.assertGreater(faint_fraction(result.pages[3], (101, FOLDS_MM[1] + 0.5, 114, FOLDS_MM[1] + 2.8)),
+                                   0.05)
+                self.assertGreater(faint_fraction(result.pages[4], (42, FOLDS_MM[0] - 5, 118, FOLDS_MM[0] + 5)), 0.9)
+                self.assertMarkPresent(result.pages[5], (151, FOLDS_MM[1] - 2, 159, FOLDS_MM[1] + 2),
+                                       darker_than=160, min_fraction=0.9)
+
+    def test_text_near_the_shaded_sheet_edges_of_a_folded_letter_is_kept(self):
+        # A short line of text, and a page number 4-8 mm from the bottom edge inside its curl shadow.
+        short_line = textured(sheet_edges(text_page(["Seite 2"], paper=WARM_PAPER)), amplitude=4)
+        page_number = textured(sheet_edges(text_at(RawPage(blank_sheet(paper=WARM_PAPER)), (100, 288), "Seite 2 von 3",
+                                                   text_mm=3.5)),
+                               amplitude=4)
+        gray_line = textured(sheet_edges(text_at(RawPage(blank_sheet(paper=WARM_PAPER)), (30, 290), "Vertraulich",
+                                                 ink=(120, 120, 120))), amplitude=4)
+        sheets = [front(folded=True), short_line, page_number, gray_line]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(as_delivered(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [], result.log)
+                self.assertPageCount(result, 4)
+                self.assertMarkPresent(result.pages[2], (99, 288, 125, 293), darker_than=128, min_fraction=0.05)
+                self.assertMarkPresent(result.pages[3], (29, 289, 46, 294), darker_than=200, min_fraction=0.07)
 
     def test_back_side_with_one_faint_pencil_note_or_a_small_stamp_is_kept(self):
         # Pencil as in the Page image tests (200 on warm paper), one 8 mm stroke 0.3 mm wide.

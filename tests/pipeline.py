@@ -91,6 +91,16 @@ def text_page(lines, size_mm=(210, 297), dpi=300, paper=(255, 255, 255), ink=(0,
     return RawPage(image, dpi)
 
 
+def text_at(raw: RawPage, position_mm, text: str, text_mm=3.0, ink=(0, 0, 0)) -> RawPage:
+    """One line of text with its top-left corner at position_mm (x, y), e.g. a page number."""
+    image = raw.image.copy()
+    px = raw.dpi / MM_PER_INCH
+    fill = ink if image.mode == "RGB" else round(sum(ink) / 3)
+    ImageDraw.Draw(image).text(tuple(value * px for value in position_mm), text, font=font(round(text_mm * px)),
+                               fill=fill)
+    return RawPage(image, raw.dpi)
+
+
 def text_line_boxes_mm(lines, dpi=300, text_mm=4.5) -> list[tuple[float, float, float, float]]:
     """Where text_page draws each line: (left, top, right, bottom) in mm of its inked glyphs."""
     px = dpi / MM_PER_INCH
@@ -148,44 +158,109 @@ def shaded(raw: RawPage, darkest=110) -> RawPage:
     return RawPage(ImageChops.multiply(raw.image, shadow), raw.dpi)
 
 
-def crease(raw: RawPage, y_mm: float, depth=30, width_mm=3.0, ridge=8, slant_mm=1.5, seed=0) -> RawPage:
-    """A horizontal fold crease across the full sheet width, as on a letter mailed folded in thirds:
-    a soft shadow band up to depth levels below the paper, a few mm wide, with a lighter ridge
-    along one side. Its line wanders (slant_mm over the width plus small waves) and its depth varies."""
+def _varying(t: float, low: float, high: float, seed: float) -> float:
+    """A value between low and high that changes irregularly but smoothly with t (0..1 along a line)."""
+    import math
+    wave = (0.6 * math.sin(2 * math.pi * (1.7 * t + 0.37 * seed)) + 0.4 * math.sin(2 * math.pi * (4.3 * t + 0.61 * seed)))
+    return low + (high - low) * (0.5 + 0.5 * wave)
+
+
+def _darken(raw: RawPage, shade: Image.Image, box) -> RawPage:
+    """Multiply the page in box (left, top) by the shading layer (levels of darkening on white)."""
+    image = raw.image.copy()
+    factor = ImageChops.invert(shade)
+    if image.mode == "RGB":
+        factor = Image.merge("RGB", (factor,) * 3)
+    area = (box[0], box[1], box[0] + shade.width, box[1] + shade.height)
+    image.paste(ImageChops.multiply(image.crop(area), factor), area)
+    return RawPage(image, raw.dpi)
+
+
+def crease(raw: RawPage, y_mm: float, depth=32, ramp_mm=(2.0, 10.0), ramp_above=True, slant_mm=1.5,
+           seed=0) -> RawPage:
+    """A horizontal fold crease across the full sheet width, as the iX500 scans it (measured on real
+    letters): an asymmetric shadow that darkens gradually over a ramp of ramp_mm (2-10 mm) by up to
+    depth levels, then steps crisply back to paper (or near it) at the fold line. On the other side a
+    second, shallower shadow of 0-15 levels follows for several mm. Depth, ramp width and shape vary
+    along the line. The fold line is straight but slants by slant_mm over the width (the sheet was
+    fed slightly askew to the fold), with waves of at most 0.05 mm."""
     import math
     width, height = raw.image.size
     px = raw.dpi / MM_PER_INCH
-    sigma = width_mm / 4 * px
-    reach = math.ceil(4 * sigma + slant_mm * px + px)
+    reach = math.ceil((ramp_mm[1] + slant_mm + 14) * px)
     top, bottom = max(0, round(y_mm * px) - reach), min(height, round(y_mm * px) + reach)
     columns = math.ceil(width / px)  # One profile per mm, interpolated in between.
-    shade, light = Image.new("L", (columns, bottom - top)), Image.new("L", (columns, bottom - top))
+    shade = Image.new("L", (columns, bottom - top))
     for column in range(columns):
         t = column / max(1, columns - 1)
-        center = (y_mm + slant_mm * (t - 0.5) + 0.25 * math.sin(2 * math.pi * 3.3 * t + seed)) * px - top
-        strength = 0.75 + 0.25 * math.sin(2 * math.pi * 2.1 * t + 2 * seed)
+        center = (y_mm + slant_mm * (t - 0.5) + 0.05 * math.sin(2 * math.pi * 3.3 * t + seed)) * px - top
+        darkest = depth * _varying(t, 0.4, 1.0, seed)
+        ramp = _varying(t, *ramp_mm, seed + 1)
+        shape = _varying(t, 0.4, 1.6, seed + 2)          # Below 1 the shadow deepens early (a plateau).
+        rest = _varying(t, 0.0, 7.0, seed + 3)           # Left over just past the step,
+        second = _varying(t, 0.0, 15.0, seed + 4)        # then a second, shallower shadow
+        start, length = _varying(t, 1.0, 4.0, seed + 5), _varying(t, 3.0, 8.0, seed + 6)  # this far on.
         for row in range(bottom - top):
-            distance = (row - center) / sigma
-            shade.putpixel((column, row), round(depth * strength * math.exp(-distance * distance / 2)))
-            light.putpixel((column, row), round(ridge * strength * math.exp(-2 * (distance + 2.2) ** 2)))
-    shade = shade.resize((width, bottom - top), Image.Resampling.BILINEAR)
-    light = light.resize((width, bottom - top), Image.Resampling.BILINEAR)
-    image = raw.image.copy()
-    band = image.crop((0, top, width, bottom))
-    if band.mode == "RGB":
-        shade, light = (Image.merge("RGB", (layer,) * 3) for layer in (shade, light))
-    image.paste(ImageChops.add(ImageChops.subtract(band, shade), light), (0, top))
-    return RawPage(image, raw.dpi)
+            before = (center - row) / px if ramp_above else (row - center) / px  # mm on the ramp side
+            if before >= 0:
+                level = darkest * max(0.0, 1 - before / ramp) ** shape
+            else:
+                after = -before
+                level = rest * math.exp(-after / 0.4)
+                if start <= after <= start + length:
+                    level += second * (0.5 - 0.5 * math.cos(2 * math.pi * (after - start) / length))
+            shade.putpixel((column, row), round(level))
+    shade = shade.resize((width, bottom - top), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(0.6))
+    return _darken(raw, shade, (0, top))
+
+
+def sheet_edges(raw: RawPage, seed=0) -> RawPage:
+    """Shading along the sheet edges as the iX500 delivers them after its crop (measured on real
+    sheets): along the bottom edge a curl shadow band up to about 8 mm wide, 8-25 levels deep,
+    in places with a darker 1 mm line at the edge; along the left edge a dark line 0.5-1.5 mm wide,
+    40-60 levels deep, over a long stretch."""
+    import math
+    width, height = raw.image.size
+    px = raw.dpi / MM_PER_INCH
+    reach = math.ceil(12 * px)
+    columns = math.ceil(width / px)
+    bottom = Image.new("L", (columns, reach))
+    for column in range(columns):
+        t = column / max(1, columns - 1)
+        band, level = _varying(t, 1.0, 8.0, seed), _varying(t, 8.0, 25.0, seed + 1)
+        line = _varying(t, -40.0, 45.0, seed + 2)        # A darker line at the edge where positive.
+        for row in range(reach):
+            inward = (reach - 1 - row) / px
+            shade = level if inward < band / 2 else level / 2 if inward < band else \
+                level / 5 * math.exp(-(inward - band))
+            if line > 0 and inward < 1:
+                shade = max(shade, line)
+            bottom.putpixel((column, row), round(shade))
+    raw = _darken(raw, bottom.resize((width, reach), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(0.6)),
+                  (0, height - reach))
+    rows = math.ceil(height / px)
+    left = Image.new("L", (reach, rows))
+    for row in range(rows):
+        t = row / max(1, rows - 1)
+        if not 0.15 <= t <= 0.85:
+            continue
+        line, level = _varying(t, 0.5, 1.5, seed + 3), _varying(t, 42.0, 61.0, seed + 4)
+        for column in range(reach):
+            inward = column / px
+            left.putpixel((column, row), round(level if inward < line else 8 * math.exp(-(inward - line) / 0.5)))
+    return _darken(raw, left.resize((reach, height), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(0.6)),
+                   (0, 0))
 
 
 FOLDS_MM = (99, 198)  # Creases of an A4 letter folded in thirds for a DL envelope
 
 
-def folded_in_thirds(raw: RawPage, depths=(25, 40)) -> RawPage:
-    """Both creases of a letter mailed folded in thirds, one shallower and one deeper."""
+def folded_in_thirds(raw: RawPage, depths=(25, 32)) -> RawPage:
+    """Both creases of a letter mailed folded in thirds (one folded each way, so their shadows face
+    opposite directions), with the sheet edge shading of a real scan."""
     for seed, (y_mm, depth) in enumerate(zip(FOLDS_MM, depths)):
-        raw = crease(raw, y_mm, depth=depth, seed=seed)
-    return raw
+        raw = crease(raw, y_mm, depth=depth, ramp_above=bool(seed % 2 == 0), seed=seed)
+    return sheet_edges(raw)
 
 
 def show_through(raw: RawPage, reverse_lines, depth=24, blur_mm=0.3, text_mm=4.5) -> RawPage:

@@ -32,6 +32,9 @@ class PaperSmoothingTest(PipelineTestCase):
                         self.assertMarkAbsent(page, margin, darker_than=245)
                         self.assertPaperColor(page, (255, 255, 255), tolerance=3, box_mm=margin)
                         self.assertBackgroundUniform(page, 1.0, box_mm=margin)
+                for edge in ((0, 40, 20, 260), (20, 282, 210, 297)):  # Left edge line, bottom curl shadow
+                    self.assertMarkAbsent(page, edge, darker_than=245)
+                    self.assertPaperColor(page, (255, 255, 255), tolerance=3, box_mm=edge)
                 self.assertTextContains(page, body_lines(24)[8].split())
 
     def test_colored_paper_keeps_its_tone_but_becomes_even(self):

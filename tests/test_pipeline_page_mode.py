@@ -76,6 +76,8 @@ class AutoPageModeTest(PipelineTestCase):
         for fold in FOLDS_MM:
             for margin in ((3, fold - 6, 22, fold + 6), (192, fold - 6, 207, fold + 6)):
                 self.assertMarkAbsent(page, margin, darker_than=128)
+        for edge in ((0, 40, 20, 260), (20, 282, 210, 297)):  # Left edge line, bottom curl shadow
+            self.assertMarkAbsent(page, edge, darker_than=128)
 
     def test_neutral_midtone_content_stays_grayscale(self):
         text = text_page(body_lines(10))
