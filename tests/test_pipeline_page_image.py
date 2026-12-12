@@ -5,8 +5,8 @@ import unittest
 
 from PIL import Image, ImageFilter
 
-from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, body_lines, highlight, photo, shaded,
-                      show_through, mm_box, text_page, textured)
+from pipeline import (FOLDS_MM, PipelineTestCase, RawPage, add_mark, as_captured, body_lines, folded_in_thirds,
+                      highlight, photo, shaded, show_through, mm_box, text_page, textured)
 
 WARM_PAPER = (240, 238, 232)
 
@@ -21,6 +21,18 @@ class PaperSmoothingTest(PipelineTestCase):
                 for box in boxes:
                     self.assertPaperColor(page, (255, 255, 255), tolerance=3, box_mm=box)
                     self.assertBackgroundUniform(page, 1.0, box_mm=box)
+
+    def test_fold_creases_become_plain_paper(self):
+        raw = textured(folded_in_thirds(text_page(body_lines(24), paper=WARM_PAPER)), amplitude=4)
+        for scan_mode in ("Gray", "Color"):
+            with self.subTest(scan_mode=scan_mode):
+                page = self.run_worker([as_captured(raw, scan_mode)], SCAN_MODE=scan_mode).pages[0]
+                for fold in FOLDS_MM:
+                    for margin in ((3, fold - 6, 22, fold + 6), (192, fold - 6, 207, fold + 6)):
+                        self.assertMarkAbsent(page, margin, darker_than=245)
+                        self.assertPaperColor(page, (255, 255, 255), tolerance=3, box_mm=margin)
+                        self.assertBackgroundUniform(page, 1.0, box_mm=margin)
+                self.assertTextContains(page, body_lines(24)[8].split())
 
     def test_colored_paper_keeps_its_tone_but_becomes_even(self):
         yellow = (250, 225, 160)

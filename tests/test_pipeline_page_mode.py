@@ -12,7 +12,8 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
 
-from pipeline import MM_PER_INCH, PipelineTestCase, RawPage, add_mark, as_captured, body_lines, photo, text_page, textured
+from pipeline import (FOLDS_MM, MM_PER_INCH, PipelineTestCase, RawPage, add_mark, as_captured, body_lines,
+                      folded_in_thirds, photo, text_page, textured)
 
 
 def table_grid(raw: RawPage, box_mm, cells=(4, 6), gray=(165, 165, 165), rule_mm=0.15) -> RawPage:
@@ -64,6 +65,17 @@ class AutoPageModeTest(PipelineTestCase):
                 result = self.run_worker([as_captured(page, "Auto")], SCAN_MODE="Auto")
                 self.assertPageImage(result.pages[0], encoding="jbig2", page_mode="bw", jbig2_lossless=True)
                 self.assertTextContains(result.pages[0], body_lines(1)[0].split())
+
+    def test_folded_letter_with_black_text_becomes_lossless_black_and_white_without_creases(self):
+        self.requireTools("jbig2")
+        letter = textured(folded_in_thirds(text_page(body_lines(24), paper=(240, 238, 232))), 4)
+        result = self.run_worker([as_captured(letter, "Auto")], SCAN_MODE="Auto")
+        page = result.pages[0]
+        self.assertPageImage(page, encoding="jbig2", page_mode="bw", jbig2_lossless=True)
+        self.assertTextContains(page, body_lines(1)[0].split())
+        for fold in FOLDS_MM:
+            for margin in ((3, fold - 6, 22, fold + 6), (192, fold - 6, 207, fold + 6)):
+                self.assertMarkAbsent(page, margin, darker_than=128)
 
     def test_neutral_midtone_content_stays_grayscale(self):
         text = text_page(body_lines(10))

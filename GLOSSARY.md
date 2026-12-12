@@ -26,7 +26,7 @@ How a page is represented in the PDF: color, grayscale, or black and white. In a
 
 **Paper smoothing**
 
-Turning the texture and shading of paper into a plain, even background while preserving visible page content. White paper becomes white; colored paper keeps its tone. Always applied to the **Page image**.
+Turning the texture and shading of paper, including fold creases, into a plain, even background while preserving visible page content. White paper becomes white; colored paper keeps its tone. Always applied to the **Page image**.
 
 **Show-through**
 

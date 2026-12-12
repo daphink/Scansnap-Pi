@@ -148,6 +148,46 @@ def shaded(raw: RawPage, darkest=110) -> RawPage:
     return RawPage(ImageChops.multiply(raw.image, shadow), raw.dpi)
 
 
+def crease(raw: RawPage, y_mm: float, depth=30, width_mm=3.0, ridge=8, slant_mm=1.5, seed=0) -> RawPage:
+    """A horizontal fold crease across the full sheet width, as on a letter mailed folded in thirds:
+    a soft shadow band up to depth levels below the paper, a few mm wide, with a lighter ridge
+    along one side. Its line wanders (slant_mm over the width plus small waves) and its depth varies."""
+    import math
+    width, height = raw.image.size
+    px = raw.dpi / MM_PER_INCH
+    sigma = width_mm / 4 * px
+    reach = math.ceil(4 * sigma + slant_mm * px + px)
+    top, bottom = max(0, round(y_mm * px) - reach), min(height, round(y_mm * px) + reach)
+    columns = math.ceil(width / px)  # One profile per mm, interpolated in between.
+    shade, light = Image.new("L", (columns, bottom - top)), Image.new("L", (columns, bottom - top))
+    for column in range(columns):
+        t = column / max(1, columns - 1)
+        center = (y_mm + slant_mm * (t - 0.5) + 0.25 * math.sin(2 * math.pi * 3.3 * t + seed)) * px - top
+        strength = 0.75 + 0.25 * math.sin(2 * math.pi * 2.1 * t + 2 * seed)
+        for row in range(bottom - top):
+            distance = (row - center) / sigma
+            shade.putpixel((column, row), round(depth * strength * math.exp(-distance * distance / 2)))
+            light.putpixel((column, row), round(ridge * strength * math.exp(-2 * (distance + 2.2) ** 2)))
+    shade = shade.resize((width, bottom - top), Image.Resampling.BILINEAR)
+    light = light.resize((width, bottom - top), Image.Resampling.BILINEAR)
+    image = raw.image.copy()
+    band = image.crop((0, top, width, bottom))
+    if band.mode == "RGB":
+        shade, light = (Image.merge("RGB", (layer,) * 3) for layer in (shade, light))
+    image.paste(ImageChops.add(ImageChops.subtract(band, shade), light), (0, top))
+    return RawPage(image, raw.dpi)
+
+
+FOLDS_MM = (99, 198)  # Creases of an A4 letter folded in thirds for a DL envelope
+
+
+def folded_in_thirds(raw: RawPage, depths=(25, 40)) -> RawPage:
+    """Both creases of a letter mailed folded in thirds, one shallower and one deeper."""
+    for seed, (y_mm, depth) in enumerate(zip(FOLDS_MM, depths)):
+        raw = crease(raw, y_mm, depth=depth, seed=seed)
+    return raw
+
+
 def show_through(raw: RawPage, reverse_lines, depth=24, blur_mm=0.3, text_mm=4.5) -> RawPage:
     """Mirrored, blurred text from the reverse side, darkening the page by up to depth levels."""
     reverse = text_page(reverse_lines, size_mm=tuple(round(v * MM_PER_INCH / raw.dpi, 3) for v in raw.image.size),

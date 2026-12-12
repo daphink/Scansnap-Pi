@@ -9,20 +9,23 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-from pipeline import (PipelineTestCase, RawPage, add_mark, as_captured, as_delivered, blank_sheet, body_lines,
-                      punch_holes, run_worker, show_through, text_page, textured)
+from pipeline import (FOLDS_MM, PipelineTestCase, RawPage, add_mark, as_captured, as_delivered, blank_sheet, body_lines,
+                      folded_in_thirds, punch_holes, run_worker, show_through, text_page, textured)
 
 WARM_PAPER = (240, 238, 232)
 
 
-def back_side(*, reverse_lines=0, depth=24, marks=()) -> RawPage:
-    """The reverse of a duplex sheet: grained, slightly shaded paper on the scanner background,
-    optionally with marks (box in mm, color) on it and mirrored, blurred show-through of the front's text."""
+def back_side(*, reverse_lines=0, depth=24, marks=(), folded=False) -> RawPage:
+    """The reverse of a duplex sheet: grained, slightly shaded paper, optionally with marks (box in mm,
+    color) on it, mirrored, blurred show-through of the front's text and the creases of a letter
+    folded in thirds."""
     raw = RawPage(blank_sheet(paper=WARM_PAPER))
     for box_mm, color in marks:
         raw = add_mark(raw, box_mm, color)
     if reverse_lines:
         raw = show_through(raw, body_lines(reverse_lines), depth=depth)
+    if folded:
+        raw = folded_in_thirds(raw)
     return textured(soft_shadow(raw, darkest=232), amplitude=4)
 
 
@@ -36,8 +39,9 @@ def soft_shadow(raw: RawPage, darkest: int) -> RawPage:
     return RawPage(ImageChops.multiply(raw.image, Image.merge("RGB", (shadow,) * 3)), raw.dpi)
 
 
-def front(first=0) -> RawPage:
-    return textured(text_page(body_lines(20, first=first), paper=WARM_PAPER), amplitude=4)
+def front(first=0, folded=False) -> RawPage:
+    raw = text_page(body_lines(20, first=first), paper=WARM_PAPER)
+    return textured(folded_in_thirds(raw) if folded else raw, amplitude=4)
 
 
 def faint_fraction(page, box_mm, below_paper=8) -> float:
@@ -60,6 +64,33 @@ class BlankPageTest(PipelineTestCase):
                 self.assertPageCount(result, 2)
                 self.assertEqual(dropped_pages(result.log), [2, 4], result.log)
                 self.assertTextContains(result.pages[1], body_lines(20, first=40)[0].split())
+
+    def test_back_side_of_a_folded_letter_with_only_show_through_and_creases_is_dropped(self):
+        sheets = [front(folded=True), back_side(reverse_lines=20, folded=True), back_side(folded=True)]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(as_delivered(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [2, 3], result.log)
+                self.assertPageCount(result, 1)
+
+    def test_faint_marks_on_and_across_a_crease_are_kept(self):
+        # Originals are shredded: a crisp pencil stroke 20 levels below the paper stays even where it
+        # runs along a crease (inside its shadow) or crosses it.
+        along = (60, FOLDS_MM[1] - 0.15, 72, FOLDS_MM[1] + 0.15)
+        across = (140, FOLDS_MM[0] - 6, 140.3, FOLDS_MM[0] + 6)
+        tone = (WARM_PAPER[0] - 20,) * 3
+        sheets = [front(folded=True), back_side(reverse_lines=20, folded=True, marks=[(along, tone)]),
+                  back_side(reverse_lines=20, folded=True, marks=[(across, tone)])]
+        for scan_mode in ("Auto", "Gray"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(as_delivered(raw), scan_mode) for raw in sheets],
+                                         SCAN_MODE=scan_mode)
+                self.assertEqual(dropped_pages(result.log), [], result.log)
+                self.assertPageCount(result, 3)
+                self.assertGreater(faint_fraction(result.pages[1], (61, FOLDS_MM[1] - 1, 71, FOLDS_MM[1] + 1)), 0.05)
+                self.assertGreater(faint_fraction(result.pages[2], (139, FOLDS_MM[0] - 5, 141.3, FOLDS_MM[0] + 5)),
+                                   0.05)
 
     def test_back_side_with_one_faint_pencil_note_or_a_small_stamp_is_kept(self):
         # Pencil as in the Page image tests (200 on warm paper), one 8 mm stroke 0.3 mm wide.

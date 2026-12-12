@@ -1,9 +1,9 @@
 """Page image preparation: Paper smoothing, Show-through removal, contrast and light sharpening.
 
 The Page image keeps every visible mark of the sheet. Only paper-like areas change: uneven shading
-and grain become one even paper tone (white for white paper), and faint, blurred Show-through
-from the reverse side disappears. Ink is normalised to a solid dark tone and lightly sharpened.
-Color and grayscale pages are never binarised.
+and grain become one even paper tone (white for white paper), fold creases flatten into it, and
+faint, blurred Show-through from the reverse side disappears. Ink is normalised to a solid dark
+tone and lightly sharpened. Color and grayscale pages are never binarised.
 """
 from __future__ import annotations
 
@@ -41,6 +41,11 @@ FILL_STEP = 6           # when at least half their outline steps up this much to
 FILL_MIN_MM2 = 8        # and they cover at least this many mm² (Show-through of bold print covers less).
 FILL_FULL = 4           # Inside fills only pixels whose 3x3 neighbourhood is this close to the paper
 FILL_NONE = 8           # tone become paper (fading out up to this), so a fill keeps its tone and grain.
+CREASE_DEPTH = 4        # Fold creases: shading at least this far below the surrounding paper
+CREASE_ALONG_MM = 5     # (averaged along the line with about this radius)
+CREASE_LENGTH = 0.8     # that runs across at least this share of the page
+CREASE_WIDTH_MM = 8     # in a band at most this wide on average
+CREASE_CRISP = 0.3      # and has crisp edges in less than this share of its plain paper columns.
 MARGIN_MM = 1.5         # Overlap between strips for filters.
 STRIP_ROWS = 128        # Full-resolution work is done in strips to limit memory on the Pi.
 
@@ -162,6 +167,159 @@ def _faint_fills(brightest: Image.Image, paper: int, cell_mm: float, pictures: I
     return mask
 
 
+def _crease_gain(luma: Image.Image, expected: list[float], cell: int, cells: tuple[int, int], pictures: Image.Image,
+                 fills: Image.Image, resolution: int) -> tuple[Image.Image | None, Image.Image]:
+    """Gain ("F", at about 150 dpi, or None) that lifts fold creases to the surrounding paper, and
+    the faint fills without those that are only part of a crease.
+
+    A crease is soft, low-contrast shading in a thin band that runs across nearly the whole page,
+    margins included, and is narrower than the background cells. Content is not: lines of text,
+    highlighter and rules stop at the margins, and printed bands or marks have crisp edges.
+    The shading is measured on plain paper pixels (no ink nearby, no sharp mark, no fill or
+    picture) and averaged along the crease, so a faint pencil stroke in a crease keeps its tone.
+    A deep crease can look like a faint fill; such fills have no crisp outline, unlike highlighter."""
+    box = max(1, round(resolution / 150))
+    sample = luma.reduce(box)
+    level = Image.new("F", cells)
+    level.putdata(expected)
+    level = level.resize(sample.size, Image.Resampling.BILINEAR)
+    shading = ImageMath.lambda_eval(lambda args: args["v"] - args["e"] + 128, v=sample, e=level).convert("L")
+    near_ink = ImageMath.lambda_eval(lambda args: (args["d"] < args["e"] - SHADE_RANGE) * 255,
+                                     d=sample.filter(ImageFilter.MinFilter(3)), e=level).convert("L")
+    soft_fills = Image.new("L", cells)
+    if fills.getbbox():
+        soft_fills = _soft_areas(fills, _sharp_detail(ImageChops.invert(sample), resolution / box)
+                                 .resize(cells, Image.Resampling.BOX))
+    protected = ImageChops.lighter(pictures, ImageChops.subtract(fills, soft_fills))
+    plain = ImageChops.invert(ImageChops.lighter(near_ink, protected.resize(sample.size, Image.Resampling.NEAREST)))
+    radius = mm_to_px(CREASE_ALONG_MM, resolution / box)
+    cell_mm = px_to_mm(cell, resolution)
+    gain, all_creases = None, Image.new("L", cells)
+    for horizontal in (True, False):
+        along = _along(shading, plain, radius, horizontal)
+        candidates = ImageMath.lambda_eval(lambda args: (args["a"] <= -CREASE_DEPTH) * 255, a=along).convert("L")
+        candidates = candidates.resize(cells, Image.Resampling.BOX).point(lambda value: 255 if value >= 64 else 0)
+        turn = (lambda image: image) if horizontal else (lambda image: image.transpose(Image.Transpose.TRANSPOSE))
+        creases = turn(_long_thin_bands(turn(candidates), cell_mm, lambda top, bottom: _is_soft(
+            turn(luma), top * cell, bottom * cell, resolution)))
+        if not creases.getbbox():
+            continue
+        creases = creases.filter(ImageFilter.MaxFilter(3))
+        all_creases = ImageChops.lighter(all_creases, creases)
+        band = creases.resize(sample.size, Image.Resampling.NEAREST)
+        # Measured again without sharp marks (found at full resolution), so that a faint stroke
+        # along the crease is not taken for its shading.
+        sharp = _sharp_in_band(luma, band, box, resolution)
+        along = _along(shading, ImageChops.subtract(plain, sharp), radius, horizontal)
+        factor = ImageMath.lambda_eval(
+            lambda args: 1 + (args["b"] / 255) * (args["e"] / args["max"](args["e"] + args["a"], 1) - 1),
+            a=along, e=level, b=band)
+        gain = factor if gain is None else ImageMath.lambda_eval(lambda args: args["f"] * args["g"], f=factor, g=gain)
+    return gain, ImageChops.subtract(fills, _mostly_within(soft_fills, all_creases))
+
+
+def _along(shading: Image.Image, plain: Image.Image, radius: float, horizontal: bool) -> Image.Image:
+    """Shading ("F", 0 = paper level) averaged along the line over plain paper pixels. Where the
+    paper is too sparse (dense text), it is measured over a longer stretch."""
+    measured = Image.composite(shading, Image.new("L", shading.size), plain)
+    along = Image.new("F", shading.size, 0.0)
+    for reach in (radius * 4, radius):  # The narrower measurement wins where it has enough paper.
+        blur = ImageFilter.GaussianBlur((reach, 0) if horizontal else (0, reach))
+        total, count = measured.filter(blur), plain.filter(blur)
+        found = ImageMath.lambda_eval(
+            lambda args: args["float"](args["t"]) * 255 / args["max"](args["c"], 1) - 128, t=total, c=count)
+        along = Image.composite(found, along, count.point(lambda value: 255 if value >= 16 else 0))
+    return along
+
+
+def _sharp_in_band(luma: Image.Image, band: Image.Image, box: int, resolution: int) -> Image.Image:
+    """Mask (at the size of band, a reduced sample) of sharp marks within the band's bounding box,
+    found at full resolution (see _sharp_detail)."""
+    left, top, right, bottom = band.getbbox()
+    margin = max(4, round(mm_to_px(MARGIN_MM, resolution)))
+    area = (max(0, left * box - margin), max(0, top * box - margin),
+            min(luma.width, right * box + margin), min(luma.height, bottom * box + margin))
+    sharp = _sharp_detail(ImageChops.invert(luma.crop(area)), resolution)
+    size = (round((area[2] - area[0]) / box), round((area[3] - area[1]) / box))
+    mask = Image.new("L", band.size)
+    mask.paste(sharp.resize(size, Image.Resampling.BOX).point(lambda value: 255 if value else 0),
+               (area[0] // box, area[1] // box))
+    return mask
+
+
+def _soft_areas(areas: Image.Image, sharp: Image.Image) -> Image.Image:
+    """Mask of the areas (components of cells) with crisp edges in less than CREASE_CRISP of their
+    outline cells; sharp holds the share of sharp pixels per cell."""
+    width, height = areas.size
+    inside, crisp = list(areas.getdata()), list(sharp.getdata())
+    soft = [0] * len(inside)
+    for members in components(areas):
+        outline = edged = 0
+        for index in members:
+            x, y = index % width, index // width
+            if any(valid and not inside[neighbour] for neighbour, valid in (
+                    (index - 1, x > 0), (index + 1, x < width - 1), (index - width, y > 0),
+                    (index + width, y < height - 1))) or x in (0, width - 1) or y in (0, height - 1):
+                outline += 1
+                edged += crisp[index] > 0
+        if edged < CREASE_CRISP * outline:
+            for index in members:
+                soft[index] = 255
+    mask = Image.new("L", areas.size)
+    mask.putdata(soft)
+    return mask
+
+
+def _mostly_within(areas: Image.Image, band: Image.Image) -> Image.Image:
+    """Mask of the areas (components of cells) that lie at least half within band."""
+    covered = list(band.getdata())
+    found = [0] * len(covered)
+    for members in components(areas):
+        if sum(1 for index in members if covered[index]) * 2 >= len(members):
+            for index in members:
+                found[index] = 255
+    mask = Image.new("L", areas.size)
+    mask.putdata(found)
+    return mask
+
+
+def _long_thin_bands(cells: Image.Image, cell_mm: float, soft) -> Image.Image:
+    """Mask of the components of cells that run horizontally across nearly the whole page in a
+    thin band and for which soft(top_row, bottom_row) holds."""
+    width = cells.width
+    found = [0] * (cells.width * cells.height)
+    for members in components(cells):
+        xs = [index % width for index in members]
+        ys = [index // width for index in members]
+        length = max(xs) - min(xs) + 1
+        if (length >= CREASE_LENGTH * width and len(members) / length * cell_mm <= CREASE_WIDTH_MM
+                and soft(min(ys), max(ys) + 1)):
+            for index in members:
+                found[index] = 255
+    mask = Image.new("L", cells.size)
+    mask.putdata(found)
+    return mask
+
+
+def _is_soft(luma: Image.Image, top: int, bottom: int, resolution: int) -> bool:
+    """Whether a horizontal band of the page has crisp edges in few of its plain paper columns
+    (columns without ink or other dark content)."""
+    margin = max(1, round(mm_to_px(1, resolution)))
+    band = luma.crop((0, max(0, top - margin), luma.width, min(luma.height, bottom + margin)))
+    width, height = band.size
+    crisp = list(_sharp_detail(ImageChops.invert(band), resolution).getdata())
+    ordered = sorted(band.reduce(4).getdata())
+    limit = ordered[len(ordered) * 19 // 20] - SHADE_RANGE  # Content is this much darker than the paper.
+    dark = list(band.filter(ImageFilter.MinFilter(3)).getdata())
+    plain = edged = 0
+    for x in range(width):
+        column = range(x, width * height, width)
+        if min(dark[index] for index in column) > limit:
+            plain += 1
+            edged += any(crisp[index] for index in column)
+    return plain > 0 and edged < CREASE_CRISP * plain
+
+
 def _paper_color(image: Image.Image, cell: int, brightest: Image.Image, paper: int) -> tuple[int, ...]:
     """Median colour of cells that are entirely paper."""
     sample = image.reduce(cell)
@@ -200,6 +358,9 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
     # Faint fills are content: the paper's shading is estimated around them, not on them.
     fills = _faint_fills(brightest, paper_luma, cell_mm, pictures)
     background = _fill_background(brightest, paper_luma, cell_mm, excluded=ImageChops.lighter(pictures, fills))
+    # Fold creases are paper, but narrower than the cells the background is measured on.
+    crease_gain, fills = _crease_gain(luma, [value * bias for value in background], cell, brightest.size, pictures,
+                                      fills, resolution)
     pictures = pictures.filter(ImageFilter.GaussianBlur(1))
     # Cells at the edge of a fill are only partly covered (their brightest pixel is paper).
     fills = fills.filter(ImageFilter.MaxFilter(3))
@@ -223,6 +384,11 @@ def prepare_page_image(image: Image.Image, resolution: int) -> Image.Image:
         for band, gain in zip(bands, gain_maps):
             scaled = gain.resize((width, lower - upper), Image.Resampling.BILINEAR,
                                  box=(0, upper * gain.height / height, gain.width, lower * gain.height / height))
+            if crease_gain is not None:
+                scaled = ImageMath.lambda_eval(lambda args: args["g"] * args["c"], g=scaled, c=crease_gain.resize(
+                    (width, lower - upper), Image.Resampling.BILINEAR,
+                    box=(0, upper * crease_gain.height / height, crease_gain.width,
+                         lower * crease_gain.height / height)))
             flat.append(ImageMath.lambda_eval(lambda args: args["v"] * args["g"], v=band, g=scaled)
                         .convert("L"))
         flattened = flat[0] if len(flat) == 1 else Image.merge("RGB", flat)
