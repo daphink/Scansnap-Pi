@@ -177,7 +177,7 @@ def photo(raw: RawPage, box_mm, color=True) -> RawPage:
 
 def punch_holes(raw: RawPage, centers_mm, diameter_mm=6.0) -> RawPage:
     """Holes through the sheet (transparent in the returned RGBA page), as from a hole punch.
-    on_scanner_background shows the scanner background through them."""
+    as_delivered shows the scanner background through them."""
     image = raw.image.convert("RGBA")
     alpha = image.getchannel("A")
     draw = ImageDraw.Draw(alpha)
@@ -188,16 +188,12 @@ def punch_holes(raw: RawPage, centers_mm, diameter_mm=6.0) -> RawPage:
     return RawPage(image, raw.dpi)
 
 
-def on_scanner_background(raw: RawPage, degrees=0.0, offset_mm=(0.0, 0.0), frame_mm=(220, 310),
-                          background=(45, 45, 45)) -> RawPage:
-    """The sheet as captured with the scanner background around it: rotated counterclockwise by
-    degrees, its center moved by offset_mm from the center of a frame_mm capture area."""
+def as_delivered(raw: RawPage, background=(255, 255, 255)) -> RawPage:
+    """The sheet as the fujitsu backend delivers it: cropped to the sheet and straightened
+    (--swcrop --swdeskew), with the iX500's white background showing only through holes."""
     sheet = raw.image.convert("RGBA")
-    sheet = sheet.rotate(degrees, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
-    frame = Image.new("RGB", tuple(round(mm * raw.dpi / MM_PER_INCH) for mm in frame_mm), background)
-    left = round((frame.width - sheet.width) / 2 + offset_mm[0] * raw.dpi / MM_PER_INCH)
-    top = round((frame.height - sheet.height) / 2 + offset_mm[1] * raw.dpi / MM_PER_INCH)
-    frame.paste(sheet.convert("RGB"), (left, top), sheet.getchannel("A"))
+    frame = Image.new("RGB", sheet.size, background)
+    frame.paste(sheet.convert("RGB"), (0, 0), sheet.getchannel("A"))
     return RawPage(frame, raw.dpi)
 
 

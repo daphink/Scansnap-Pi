@@ -20,7 +20,6 @@ from PIL import Image
 from blank_page import is_blank
 from page_image import prepare_page_image
 from page_mode import binarise, choose_page_mode
-from paper_crop import straighten_and_crop
 
 # Text is recognised from a separate OCR image (see ocr_image.py) that Tesseract binarises adaptively.
 OCR_IMAGE_PLUGIN = Path(__file__).with_name("ocr_image.py")
@@ -48,21 +47,6 @@ def env(name, default=None):
     if v is None:
         sys.exit(f"Missing setting: {name}")
     return v
-
-
-def drop_blank_pages(pages: list[Path]) -> list[Path]:
-    """Drop prepared pages where nothing remains; numbers in the log are capture order."""
-    threshold = float(os.environ.get("BLANK_STDDEV", "6"))
-    resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
-    kept = []
-    for number, page in enumerate(pages, start=1):
-        with Image.open(page) as image:
-            blank = is_blank(image, resolution, threshold)
-        if blank:
-            print(f"Dropped blank page {number}")
-        else:
-            kept.append(page)
-    return kept
 
 
 def storage_level() -> str:
@@ -121,9 +105,14 @@ def build_pdf(pages, out: Path):
 
 
 def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
+    """Prepare each captured page and drop blank ones; numbers in the log are capture order.
+
+    Blank pages are judged on the Page image before black-and-white conversion, so that single
+    pixels the threshold turns black on empty paper do not keep a page."""
     mode = os.environ.get("SCAN_MODE", "Auto")
     output_dir.mkdir(parents=True, exist_ok=True)
     resolution = int(os.environ.get("SCAN_RESOLUTION", "300"))
+    threshold = float(os.environ.get("BLANK_STDDEV", "6"))
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
         with Image.open(page) as source:
@@ -131,25 +120,26 @@ def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
                 # Bilevel pages queued by earlier versions are kept as they are.
                 page_mode, prepared = "Lineart", source.copy()
             elif mode == "Auto":
-                sheet = straighten_and_crop(source, resolution)  # Paper crop in every Scan mode
                 # The Page mode is chosen on the prepared Page image, so that paper texture,
                 # shading and Show-through do not count as content.
-                prepared = prepare_page_image(sheet.convert("RGB"), resolution)
+                prepared = prepare_page_image(source.convert("RGB"), resolution)
                 page_mode = choose_page_mode(prepared, resolution)
             else:
-                sheet = straighten_and_crop(source, resolution)
                 page_mode = mode
-                prepared = prepare_page_image(sheet.convert("RGB" if page_mode == "Color" else "L"), resolution)
-            if source.mode != "1" and page_mode == "Lineart":
-                # Fixed Lineart captures grayscale and is binarised here, like Auto black-and-white pages.
-                prepared = binarise(prepared, resolution)
-            elif page_mode == "Gray":
-                prepared = prepared.convert("L")
-            output = output_dir / f"page-{index:04d}.png"
-            prepared.save(output, format="PNG", dpi=(resolution, resolution))
-            prepared_pages.append(output)
+                prepared = prepare_page_image(source.convert("RGB" if page_mode == "Color" else "L"), resolution)
+        if is_blank(prepared, resolution, threshold):
+            print(f"Dropped blank page {index}")
+            continue
         if mode == "Auto":
             print(f"Automatic profile: page {index} -> {page_mode}")
+        if prepared.mode != "1" and page_mode == "Lineart":
+            # Fixed Lineart captures grayscale and is binarised here, like Auto black-and-white pages.
+            prepared = binarise(prepared, resolution)
+        elif page_mode == "Gray":
+            prepared = prepared.convert("L")
+        output = output_dir / f"page-{index:04d}.png"
+        prepared.save(output, format="PNG", dpi=(resolution, resolution))
+        prepared_pages.append(output)
     return prepared_pages
 
 
@@ -238,8 +228,8 @@ def upload(pdf: Path, name: str):
 def main(scan_dir: str, no_upload: bool = False, output: Path | None = None):
     pages = sorted(p for p in Path(scan_dir).iterdir() if p.suffix in (".pnm", ".png", ".jpg", ".tif"))
     with tempfile.TemporaryDirectory(prefix="scansnap-pi-scan.") as tmp:
-        # Blank pages are judged after Paper crop, Paper smoothing and Show-through removal.
-        pages = drop_blank_pages(prepare_pages(pages, Path(tmp) / "pages"))
+        # Blank pages are judged after Paper smoothing and Show-through removal.
+        pages = prepare_pages(pages, Path(tmp) / "pages")
         if not pages:
             sys.exit("No pages found.")
         pdf = Path(tmp) / "scan.pdf"

@@ -1,7 +1,7 @@
 """Blank page detection on the prepared Page image.
 
 Originals are shredded after scanning, so a page counts as blank only when practically nothing remains
-after Paper crop, Paper smoothing and Show-through removal: no mark larger than a speck of dust. Faint
+after Paper smoothing and Show-through removal: no mark larger than a speck of dust. Faint
 pencil notes, small stamps and single handwritten marks keep a page. Punch holes and a thin band along
 the sheet edges (scanner background remnants) are not content.
 """

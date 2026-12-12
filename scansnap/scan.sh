@@ -75,7 +75,7 @@ if [ "$DEVICE_MODE" = "Color" ]; then
 fi
 AUTO_PAPER_ARGS=()
 if [ "${SCAN_AUTO_PAPER:-1}" = "1" ]; then
-  AUTO_PAPER_ARGS=(--swcrop --ald)
+  AUTO_PAPER_ARGS=(--swcrop --swdeskew=yes --ald)  # The backend crops, straightens and sizes each sheet.
 fi
 DIR="$(mktemp -d /var/lib/scansnap/queue/scansnap-pi-scan.XXXXXX)"
 chmod 2770 "$DIR"

@@ -15,6 +15,18 @@ for _ in {1..30}; do
   sleep 1
 done
 scanbd_registered
+# Record the scanner arguments of the real scan script with a stand-in scanimage that captures nothing.
+docker exec -i "$box" sh -c 'mkdir -p /tmp/fake-sane && cat > /tmp/fake-sane/scanimage && chmod 755 /tmp/fake-sane/scanimage' <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" > /tmp/scanimage-args
+exit 1
+STUB
+docker exec "$box" runuser -u scansnap -- env PATH=/tmp/fake-sane:/usr/sbin:/usr/bin:/sbin:/bin \
+  /opt/scansnap/scan.sh --test >/dev/null 2>&1 || true
+# Automatic sizing: the fujitsu backend crops to the sheet, straightens it and detects its length.
+for arg in --swcrop --swdeskew=yes --ald; do
+  docker exec "$box" grep -qxF -- "$arg" /tmp/scanimage-args || { echo "scanimage lacks $arg" >&2; exit 1; }
+done
 # Record the arguments from the real button wrapper in this disposable container.
 docker exec -i "$box" sh -c 'cat > /opt/scansnap/scan.sh' <<'STUB'
 #!/bin/bash

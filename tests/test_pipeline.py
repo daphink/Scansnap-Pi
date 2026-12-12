@@ -18,9 +18,14 @@ class WorkerPipelineTest(PipelineTestCase):
         self.assertTextContains(result.pages[0], ["INVOICE", "4711", "PAYMENT"])
         self.assertEqual(result.pages[0].word_recall(["invoice", "due", "absent", "missing"]), 0.5)
 
-    def test_gray_page_keeps_sheet_size(self):
-        result = self.run_worker([text_page(body_lines())], SCAN_MODE="Gray")
-        self.assertPageSizeMm(result.pages[0], (210, 297))
+    def test_page_keeps_the_size_delivered_by_the_scanner_in_every_scan_mode(self):
+        # The backend crops to the sheet; the worker neither crops to content nor loses the resolution
+        # (Lineart pages once came out at 96 dpi, 656 x 928 mm).
+        sparse = text_page(["INVOICE NUMBER 4711", "PAYMENT DUE TOMORROW", "THANK YOU"])
+        for scan_mode in ("Auto", "Color", "Gray", "Lineart"):
+            with self.subTest(scan_mode=scan_mode):
+                result = self.run_worker([as_captured(sparse, scan_mode)], SCAN_MODE=scan_mode)
+                self.assertPageSizeMm(result.pages[0], (210, 297))
 
     def test_gray_and_color_profiles_store_jpeg_in_their_page_mode(self):
         for mode, page_mode in (("Gray", "gray"), ("Color", "color")):

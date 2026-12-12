@@ -34,7 +34,7 @@ Faint content from the reverse side of thin paper that is visible on the scanned
 
 **Paper crop**
 
-Trimming a scanned page to the edges of the physical sheet, so the page keeps the sheet's real size and the scanner background disappears.
+Trimming a scanned page to the edges of the physical sheet and straightening it, so the page keeps the sheet's real size and the scanner background disappears. Done by the scanner backend during capture.
 _Avoid_: content crop
 
 **Page image**
