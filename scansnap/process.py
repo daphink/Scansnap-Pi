@@ -17,7 +17,7 @@ import img2pdf
 import requests
 from PIL import Image
 
-from blank_page import is_blank
+from blank_page import is_blank, is_sliver
 from page_image import prepare_page_image
 from page_mode import binarise, choose_page_mode
 
@@ -116,6 +116,9 @@ def prepare_pages(pages: list[Path], output_dir: Path) -> list[Path]:
     prepared_pages = []
     for index, page in enumerate(pages, start=1):
         with Image.open(page) as source:
+            if threshold > 0 and is_sliver(source.size, resolution):
+                print(f"Dropped blank page {index} ({source.width} x {source.height} px, no sheet)")
+                continue
             if source.mode == "1":
                 # Bilevel pages queued by earlier versions are kept as they are.
                 page_mode, prepared = "Lineart", source.copy()

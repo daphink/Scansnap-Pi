@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -46,3 +47,34 @@ class PaperSmoothingTest(unittest.TestCase):
                                 red, green, blue = result.getpixel((170, 235))
                                 self.assertGreater(red, 180)
                                 self.assertLess(max(green, blue), 80)
+
+
+class SliverPageTest(unittest.TestCase):
+    """The backend's crop leaves slivers of a few pixels for blank back sides (job I5vQIQ: 3 x 1763 px)."""
+
+    def test_sliver_is_dropped_as_blank_and_the_next_page_is_kept(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            sliver, sheet = root / "p0001.pnm", root / "p0002.pnm"
+            Image.new("RGB", (3, 1763), (226, 226, 226)).save(sliver)
+            PaperSmoothingTest.grained_page().save(sheet)
+            with patch.dict("os.environ", {"SCAN_MODE": "Auto", "SCAN_RESOLUTION": "300"}, clear=True), \
+                    patch("sys.stdout", new_callable=io.StringIO) as log:
+                prepared = prepare_pages([sliver, sheet], root / "prepared")
+            self.assertEqual(len(prepared), 1)
+            self.assertRegex(log.getvalue(), r"(?m)^Dropped blank page 1\b")
+            self.assertNotRegex(log.getvalue(), r"(?m)^Dropped blank page 2\b")
+
+    def test_sliver_is_prepared_when_blank_pages_are_kept(self):
+        # The edge bands of the line shading fit within a page only a few pixels high or wide.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for size in ((3, 1763), (1763, 3), (5, 4)):
+                path = root / "page.pnm"
+                Image.new("RGB", size, (226, 226, 226)).save(path)
+                with self.subTest(size=size), patch.dict(
+                    "os.environ", {"SCAN_MODE": "Auto", "SCAN_RESOLUTION": "300", "BLANK_STDDEV": "0"}, clear=True
+                ):
+                    output, = prepare_pages([path], root / "prepared")
+                    with Image.open(output) as result:
+                        self.assertEqual(result.size, size)

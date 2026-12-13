@@ -29,6 +29,10 @@ CELL_MM = 0.5
 HOLE_DIAMETER_MM = (4.0, 9.0)
 HOLE_EDGE_DISTANCE_MM = 30.0
 HOLE_FILL = (0.55, 0.95)
+# A page narrower or shorter than this is no sheet: the backend's crop (--swcrop) leaves slivers of a
+# few pixels where it finds no sheet edge, on blank back sides. The smallest documents (receipts,
+# tickets) are several times larger.
+MIN_SHEET_MM = 10.0
 # BLANK_STDDEV (the profile's blank page threshold, 0 = off) -> largest total mark area in mm² of a
 # blank page: the default 6 allows 0.5 mm², the maximum 30 allows 2.5 mm².
 MM2_PER_THRESHOLD_STEP = 1 / 12
@@ -116,6 +120,11 @@ def mark_area_mm2(image: Image.Image, resolution: int) -> float:
         if not is_punch_hole(members, cells.width, cells.height, cell_mm):
             area += sum(values[index] for index in members) / 255 * factor * factor * pixel_mm2
     return area
+
+
+def is_sliver(size: tuple[int, int], resolution: int) -> bool:
+    """Whether a captured page of this size (pixels) is too small to be a sheet; such a page is blank."""
+    return px_to_mm(min(size), resolution) < MIN_SHEET_MM
 
 
 def is_blank(image: Image.Image, resolution: int, threshold: float) -> bool:

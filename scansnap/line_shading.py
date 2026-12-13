@@ -120,8 +120,11 @@ def measure(luma: Image.Image, resolution: int, level: Image.Image, pictures: Im
     for index, horizontal in enumerate((True, False)):
         turn = (lambda image: image) if horizontal else (lambda image: image.transpose(Image.Transpose.TRANSPOSE))
         page = _Page(turn(luma), resolution, turn(level), turn(pictures), turn(fills), turn(brightest))
-        edge = max(1, round(mm_to_px(EDGE_MM, resolution)))
-        bands = page.crease_rows() + [(0, edge, -1, None), (page.height - edge, page.height, 1, None)]
+        # On a sheet shorter than two edge bands each band covers its half (a sliver has none).
+        edge = min(max(1, round(mm_to_px(EDGE_MM, resolution))), page.height // 2)
+        bands = page.crease_rows()
+        if edge:
+            bands += [(0, edge, -1, None), (page.height - edge, page.height, 1, None)]
         gain = Image.new("F", (page.columns, page.height), 1.0)
         mask = Image.new("L", (page.columns, page.height))
         used = False
